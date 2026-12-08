@@ -1768,7 +1768,7 @@
     let confirmCallback = null;
 
     // Firebase runtime state
-    let fbApp = null, fbAuth = null, fbDb = null, fbUser = null, fbModules = null;
+    let fbApp = null, fbAuth = null, fbDb = null, fbUser = null, fbModules = null, fbAuthUnsub = null;
     let lastKnownServerUpdatedAt = 0;
 
     /**
@@ -5055,11 +5055,22 @@
           ]);
           fbModules = { ...appMod, ...authMod, ...fsMod };
         }
-        fbApp = fbModules.initializeApp(configObj, 'unilife-cloud-' + Date.now());
+        if (fbAuthUnsub) {
+          fbAuthUnsub();
+          fbAuthUnsub = null;
+        }
+        const existingApp = fbModules.getApps().find(a => a.name === 'unilife-cloud');
+        if (existingApp) {
+          await fbModules.deleteApp(existingApp);
+        }
+        fbApp = fbModules.initializeApp(configObj, 'unilife-cloud');
         fbAuth = fbModules.getAuth(fbApp);
+        try {
+          await fbModules.setPersistence(fbAuth, fbModules.browserLocalPersistence);
+        } catch (_) {}
         fbDb = fbModules.getFirestore(fbApp);
 
-        fbModules.onAuthStateChanged(fbAuth, async user => {
+        fbAuthUnsub = fbModules.onAuthStateChanged(fbAuth, async user => {
           fbUser = user;
           if (user) {
             updateSyncUI(true, 'Đã đồng bộ Cloud');
@@ -5098,7 +5109,12 @@
 
     async function firebaseSignInGoogle() {
       if (!fbAuth) { showToast('Hãy lưu firebaseConfig trước', 'warning'); return; }
+      if (window.location.protocol === 'file:') {
+        showToast('Đăng nhập Google chỉ chạy trên link web (http/https). Mở file trực tiếp bạn hãy dùng Đăng nhập Email nhé!', 'warning');
+        return;
+      }
       try {
+        await fbModules.setPersistence(fbAuth, fbModules.browserLocalPersistence);
         const provider = new fbModules.GoogleAuthProvider();
         await fbModules.signInWithPopup(fbAuth, provider);
         showToast('Đăng nhập Google thành công!');
@@ -5111,6 +5127,7 @@
       const pass = document.getElementById('fb-pass').value;
       if (!email || pass.length < 6) { showToast('Nhập email hợp lệ và mật khẩu >= 6 ký tự', 'warning'); return; }
       try {
+        await fbModules.setPersistence(fbAuth, fbModules.browserLocalPersistence);
         if (isRegister) await fbModules.createUserWithEmailAndPassword(fbAuth, email, pass);
         else await fbModules.signInWithEmailAndPassword(fbAuth, email, pass);
         showToast(isRegister ? 'Đăng ký thành công!' : 'Đăng nhập thành công!');
