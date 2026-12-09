@@ -5064,11 +5064,18 @@
           await fbModules.deleteApp(existingApp);
         }
         fbApp = fbModules.initializeApp(configObj, 'unilife-cloud');
-        fbAuth = fbModules.getAuth(fbApp);
         try {
-          await fbModules.setPersistence(fbAuth, fbModules.browserLocalPersistence);
-        } catch (_) {}
+          fbAuth = fbModules.initializeAuth(fbApp, {
+            persistence: [fbModules.indexedDBLocalPersistence, fbModules.browserLocalPersistence],
+            popupRedirectResolver: fbModules.browserPopupRedirectResolver
+          });
+        } catch (_) {
+          fbAuth = fbModules.getAuth(fbApp);
+        }
         fbDb = fbModules.getFirestore(fbApp);
+
+        const syncLabelEl = document.getElementById('sync-label');
+        if (syncLabelEl) syncLabelEl.textContent = 'Đang kiểm tra đăng nhập...';
 
         fbAuthUnsub = fbModules.onAuthStateChanged(fbAuth, async user => {
           fbUser = user;
@@ -5079,8 +5086,12 @@
             updateSyncUI(false);
           }
         });
-        if (!silent) showToast('Đã kết nối dự án Firebase! Hãy đăng nhập để đồng bộ.', 'info');
-        updateSyncUI(false);
+        if (typeof fbAuth.authStateReady === 'function') {
+          await fbAuth.authStateReady();
+        }
+        if (!silent && !fbAuth.currentUser) {
+          showToast('Đã kết nối dự án Firebase! Hãy đăng nhập để đồng bộ.', 'info');
+        }
       } catch (err) {
         console.error(err);
         if (!silent) showToast('Lỗi cấu hình Firebase: ' + err.message, 'error');
@@ -5114,7 +5125,6 @@
         return;
       }
       try {
-        await fbModules.setPersistence(fbAuth, fbModules.browserLocalPersistence);
         const provider = new fbModules.GoogleAuthProvider();
         await fbModules.signInWithPopup(fbAuth, provider);
         showToast('Đăng nhập Google thành công!');
@@ -5127,7 +5137,6 @@
       const pass = document.getElementById('fb-pass').value;
       if (!email || pass.length < 6) { showToast('Nhập email hợp lệ và mật khẩu >= 6 ký tự', 'warning'); return; }
       try {
-        await fbModules.setPersistence(fbAuth, fbModules.browserLocalPersistence);
         if (isRegister) await fbModules.createUserWithEmailAndPassword(fbAuth, email, pass);
         else await fbModules.signInWithEmailAndPassword(fbAuth, email, pass);
         showToast(isRegister ? 'Đăng ký thành công!' : 'Đăng nhập thành công!');
