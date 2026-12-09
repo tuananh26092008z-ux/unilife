@@ -14,7 +14,12 @@ import {
   upsertQuestionsBatch,
   deleteQuestionDoc
 } from './firebase.js';
-import { parseBulkQuestions, generateQuestionsWithGemini } from './parser.js';
+import {
+  parseBulkQuestions,
+  importQuestionsFromFile,
+  markDuplicateQuestions,
+  generateQuestionsWithGemini
+} from './parser.js';
 
 const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
 
@@ -190,8 +195,8 @@ function renderAdminSubjectPanelHTML(sub) {
               <span>Thêm 1 câu</span>
             </button>
             <button onclick="uqAdminOpenBulkModal('${sub.id}')" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5">
-              <i data-lucide="file-text" class="w-4 h-4"></i>
-              <span>Dán hàng loạt</span>
+              <i data-lucide="upload-cloud" class="w-4 h-4"></i>
+              <span>Up File / Dán đề</span>
             </button>
             <button onclick="uqAdminOpenAIModal('${sub.id}')" class="px-3.5 py-2 rounded-xl bg-gradient-to-r from-violet-600 to-fuchsia-600 hover:opacity-95 text-white text-xs font-bold flex items-center gap-1.5">
               <i data-lucide="sparkles" class="w-4 h-4"></i>
@@ -673,14 +678,107 @@ export function deleteAdminQuestion(questionId) {
   });
 }
 
-/* ----- Bulk Paste ----- */
+/* ----- File Upload & Bulk Paste ----- */
+let bulkWarnings = [];
+
+function applyBulkParsedResult(questions, warnings, subjectId) {
+  const existingQs = getQuestionsBySubject(subjectId);
+  const skipDups = document.getElementById('admin-bulk-skip-dups')?.checked ?? true;
+  const marked = markDuplicateQuestions(questions, existingQs);
+
+  bulkPreviewItems = marked.map(q => ({
+    ...q,
+    includeInSave: !(skipDups && q.isDuplicate)
+  }));
+  bulkWarnings = warnings || [];
+  renderBulkPreviewUI();
+}
+
+function renderBulkPreviewUI() {
+  const box = document.getElementById('admin-bulk-preview');
+  const saveBtn = document.getElementById('admin-bulk-save-btn');
+  if (!box || !saveBtn) return;
+
+  const selectedCount = bulkPreviewItems.filter(q => q.includeInSave).length;
+  const missingCount = bulkPreviewItems.filter(q => q.needsAnswer).length;
+  const dupCount = bulkPreviewItems.filter(q => q.isDuplicate).length;
+
+  saveBtn.disabled = selectedCount === 0;
+  saveBtn.textContent = `Lưu ${selectedCount} câu lên Cloud`;
+
+  if (bulkPreviewItems.length === 0 && bulkWarnings.length === 0) {
+    box.innerHTML = '';
+    return;
+  }
+
+  box.innerHTML = `
+    ${bulkWarnings.length > 0 ? `
+      <div class="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-700 dark:text-amber-300 space-y-1 max-h-28 overflow-y-auto">
+        <p class="font-bold">Lưu ý khi tách đề (${bulkWarnings.length}):</p>
+        ${bulkWarnings.slice(0, 8).map(w => `<p>• ${escapeHTML(w)}</p>`).join('')}
+        ${bulkWarnings.length > 8 ? `<p class="italic">...và ${bulkWarnings.length - 8} lưu ý khác.</p>` : ''}
+      </div>
+    ` : ''}
+
+    ${bulkPreviewItems.length === 0 ? `
+      <p class="text-xs text-rose-500 font-semibold">Không tách được câu hỏi nào. Hãy thử tải file mẫu để xem định dạng chuẩn.</p>
+    ` : `
+      <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800/80 text-xs">
+        <div class="flex flex-wrap items-center gap-3 font-bold">
+          <span class="text-emerald-600 dark:text-emerald-400">Tách được: ${bulkPreviewItems.length} câu</span>
+          ${missingCount > 0 ? `<span class="text-amber-600 dark:text-amber-400">Cần chọn đáp án: ${missingCount}</span>` : ''}
+          ${dupCount > 0 ? `<span class="text-slate-500">Trùng lặp: ${dupCount}</span>` : ''}
+        </div>
+        <span class="text-[11px] text-slate-400">Bấm vào chữ A/B/C/D để sửa nhanh đáp án</span>
+      </div>
+
+      <div class="space-y-2 max-h-64 overflow-y-auto pr-1">
+        ${bulkPreviewItems.map((q, qIdx) => `
+          <div class="p-3 rounded-xl border ${q.needsAnswer ? 'border-amber-500/50 bg-amber-500/5' : q.isDuplicate ? 'border-slate-200 dark:border-slate-800 opacity-75 bg-slate-50 dark:bg-slate-900' : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60'} text-xs space-y-2">
+            <div class="flex items-start gap-2.5">
+              <input type="checkbox" ${q.includeInSave ? 'checked' : ''} onchange="uqAdminBulkToggleInclude(${qIdx})" class="mt-0.5 rounded text-indigo-600 shrink-0" title="Chọn lưu câu này" />
+              <div class="flex-1 min-w-0 space-y-1">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span class="font-extrabold text-indigo-500">#${qIdx + 1}</span>
+                  ${q.needsAnswer ? `<span class="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-600 dark:text-amber-400 text-[10px] font-bold">Chưa rõ đáp án — bấm chọn bên dưới</span>` : ''}
+                  ${q.isDuplicate ? `<span class="px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-[10px] font-bold">Trùng lặp</span>` : ''}
+                </div>
+                <p class="font-bold leading-snug">${escapeHTML(q.prompt.slice(0, 180))}${q.prompt.length > 180 ? '...' : ''}</p>
+                <div class="flex flex-wrap gap-1.5 pt-1">
+                  ${q.options.map((opt, oIdx) => {
+                    const isCor = q.correctIndices.includes(oIdx);
+                    return `
+                      <button type="button" onclick="uqAdminBulkToggleAnswer(${qIdx}, ${oIdx})" title="${escapeHTML(opt)}" class="px-2 py-1 rounded-lg border text-[11px] font-bold transition-colors ${isCor ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-indigo-400'}">
+                        ${LETTERS[oIdx]}. ${escapeHTML(opt.slice(0, 28))}${opt.length > 28 ? '…' : ''}
+                      </button>
+                    `;
+                  }).join('')}
+                </div>
+              </div>
+            </div>
+          </div>
+        `).join('')}
+      </div>
+    `}
+  `;
+}
+
 export function openAdminBulkModal(subjectId) {
   bulkPreviewItems = [];
+  bulkWarnings = [];
   document.getElementById('admin-bulk-subject-id').value = subjectId;
   populateChapterSelect('admin-bulk-chapter-id', subjectId);
   document.getElementById('admin-bulk-text').value = '';
+  const fileInput = document.getElementById('admin-bulk-file-input');
+  if (fileInput) fileInput.value = '';
+  const statusEl = document.getElementById('admin-bulk-file-status');
+  if (statusEl) {
+    statusEl.textContent = '';
+    statusEl.classList.add('hidden');
+  }
   document.getElementById('admin-bulk-preview').innerHTML = '';
   document.getElementById('admin-bulk-save-btn').disabled = true;
+  document.getElementById('admin-bulk-save-btn').textContent = 'Lưu lên Cloud';
   adminHooks.onOpenModal('modal-admin-bulk');
 }
 
@@ -689,40 +787,156 @@ export function previewAdminBulk() {
   const chapterId = document.getElementById('admin-bulk-chapter-id').value;
   const raw = document.getElementById('admin-bulk-text').value;
   const { questions, warnings } = parseBulkQuestions(raw, subjectId, chapterId);
-  bulkPreviewItems = questions;
+  applyBulkParsedResult(questions, warnings, subjectId);
+}
 
-  const box = document.getElementById('admin-bulk-preview');
-  const saveBtn = document.getElementById('admin-bulk-save-btn');
-  saveBtn.disabled = questions.length === 0;
-  saveBtn.textContent = `Lưu ${questions.length} câu lên Cloud`;
+async function processUploadedQuizFile(file) {
+  if (!file) return;
+  const subjectId = document.getElementById('admin-bulk-subject-id').value;
+  const chapterId = document.getElementById('admin-bulk-chapter-id').value;
+  const statusEl = document.getElementById('admin-bulk-file-status');
 
-  box.innerHTML = `
-    ${warnings.length > 0 ? `
-      <div class="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-700 dark:text-amber-300 space-y-1">
-        <p class="font-bold">Lưu ý khi tách đề (${warnings.length}):</p>
-        ${warnings.map(w => `<p>• ${escapeHTML(w)}</p>`).join('')}
-      </div>
-    ` : ''}
-    ${questions.length === 0 ? `
-      <p class="text-xs text-rose-500 font-semibold">Không tách được câu hỏi nào. Hãy kiểm tra định dạng Câu 1: ... A. ... B. ... Đáp án: A</p>
-    ` : `
-      <p class="text-xs font-bold text-emerald-500">Đã tách thành công ${questions.length} câu hỏi:</p>
-      <div class="space-y-2 max-h-56 overflow-y-auto pr-1">
-        ${questions.map((q, i) => `
-          <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 text-xs space-y-1">
-            <p class="font-bold">${i + 1}. ${escapeHTML(q.prompt.slice(0, 140))}${q.prompt.length > 140 ? '...' : ''}</p>
-            <p class="text-slate-500">Đáp án đúng: <strong class="text-emerald-500">${q.correctIndices.map(c => LETTERS[c]).join(', ')}</strong> (${q.options.length} lựa chọn)</p>
-          </div>
-        `).join('')}
-      </div>
-    `}
-  `;
+  if (statusEl) {
+    statusEl.textContent = `Đang đọc file "${file.name}"...`;
+    statusEl.classList.remove('hidden');
+  }
+
+  try {
+    const result = await importQuestionsFromFile(file, subjectId, chapterId);
+    if (result.extractedText) {
+      document.getElementById('admin-bulk-text').value = result.extractedText;
+    }
+    if (statusEl) {
+      statusEl.textContent = `Đã đọc "${file.name}" (${result.questions.length} câu)`;
+    }
+    applyBulkParsedResult(result.questions, result.warnings, subjectId);
+    if (result.questions.length > 0) {
+      adminHooks.onToast(`Đã tách được ${result.questions.length} câu hỏi từ "${file.name}"!`);
+    } else {
+      adminHooks.onToast('Đã đọc file nhưng chưa nhận diện được câu hỏi. Hãy kiểm tra phần lưu ý.', 'warning');
+    }
+  } catch (err) {
+    if (statusEl) {
+      statusEl.textContent = `Lỗi đọc "${file.name}"`;
+    }
+    adminHooks.onToast(err.message, 'error');
+  }
+}
+
+export function handleBulkDragOver(e) {
+  e.preventDefault();
+  document.getElementById('admin-bulk-dropzone')?.classList.add('border-indigo-500', 'bg-indigo-500/5');
+}
+
+export function handleBulkDragLeave(e) {
+  e.preventDefault();
+  document.getElementById('admin-bulk-dropzone')?.classList.remove('border-indigo-500', 'bg-indigo-500/5');
+}
+
+export function handleBulkDrop(e) {
+  e.preventDefault();
+  document.getElementById('admin-bulk-dropzone')?.classList.remove('border-indigo-500', 'bg-indigo-500/5');
+  const file = e.dataTransfer?.files?.[0];
+  if (file) processUploadedQuizFile(file);
+}
+
+export function handleBulkFileChange(e) {
+  const file = e.target?.files?.[0];
+  if (file) processUploadedQuizFile(file);
+  e.target.value = '';
+}
+
+export function handleBulkChapterChanged() {
+  const chapterId = document.getElementById('admin-bulk-chapter-id').value;
+  if (bulkPreviewItems.length > 0) {
+    bulkPreviewItems = bulkPreviewItems.map(q => ({ ...q, chapterId }));
+  }
+}
+
+export function toggleBulkAnswerOption(qIdx, optIdx) {
+  const q = bulkPreviewItems[qIdx];
+  if (!q) return;
+  let next = [...q.correctIndices];
+  if (next.includes(optIdx) && next.length > 1) {
+    next = next.filter(i => i !== optIdx);
+  } else if (!next.includes(optIdx)) {
+    next = q.needsAnswer ? [optIdx] : [...next, optIdx].sort((a, b) => a - b);
+    // Mặc định khi click nhanh vào 1 đáp án ở chế độ 1 đáp án: chuyển sang chọn duy nhất đáp án vừa bấm (giữ Shift để chọn nhiều)
+    if (!window.event?.shiftKey) {
+      next = [optIdx];
+    }
+  }
+  q.correctIndices = next;
+  q.type = next.length > 1 ? 'multiple' : 'single';
+  q.needsAnswer = false;
+  renderBulkPreviewUI();
+}
+
+export function toggleBulkIncludeItem(qIdx) {
+  const q = bulkPreviewItems[qIdx];
+  if (!q) return;
+  q.includeInSave = !q.includeInSave;
+  renderBulkPreviewUI();
+}
+
+export function toggleBulkSkipDups() {
+  const skipDups = document.getElementById('admin-bulk-skip-dups')?.checked ?? true;
+  bulkPreviewItems.forEach(q => {
+    if (q.isDuplicate) {
+      q.includeInSave = !skipDups;
+    }
+  });
+  renderBulkPreviewUI();
+}
+
+export function downloadBulkTemplate(format) {
+  if (format === 'csv') {
+    const csvRows = [
+      ['Câu hỏi', 'A', 'B', 'C', 'D', 'Đáp án', 'Giải thích', 'Độ khó'],
+      ['Trong ngôn ngữ C, hàm nào dùng để in dữ liệu ra màn hình?', 'scanf()', 'printf()', 'gets()', 'strlen()', 'B', 'printf() thuộc thư viện stdio.h', 'Dễ'],
+      ['Độ phức tạp trung bình của thuật toán QuickSort là gì?', 'O(n)', 'O(n log n)', 'O(n^2)', 'O(log n)', 'B', 'Phân hoạch trung bình mất O(n log n)', 'Trung bình']
+    ];
+    const csvText = '\uFEFF' + csvRows.map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\r\n');
+    const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'mau-cau-hoi-uniquiz.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+    return;
+  }
+
+  const txtSample = [
+    'Câu 1: Trong ngôn ngữ C, kiểu dữ liệu nào dùng để lưu số nguyên?',
+    'A. float',
+    '*B. int',
+    'C. char*',
+    'D. double',
+    'Giải thích: int là kiểu số nguyên tiêu chuẩn trong C.',
+    '',
+    'Câu 2: Giao thức nào hoạt động ở tầng Vận chuyển (Transport Layer)?',
+    'A. HTTP   B. IP   C. TCP   D. ARP',
+    'Đáp án: C'
+  ].join('\r\n');
+  const blob = new Blob([txtSample], { type: 'text/plain;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'mau-cau-hoi-uniquiz.txt';
+  a.click();
+  URL.revokeObjectURL(url);
 }
 
 export async function saveAdminBulk() {
-  if (!state.isAdmin || bulkPreviewItems.length === 0) return;
+  if (!state.isAdmin) return;
+  const toSave = bulkPreviewItems.filter(q => q.includeInSave);
+  if (toSave.length === 0) {
+    adminHooks.onToast('Chưa có câu hỏi nào được chọn để lưu.', 'warning');
+    return;
+  }
   try {
-    const saved = await upsertQuestionsBatch(bulkPreviewItems);
+    const saved = await upsertQuestionsBatch(toSave);
     state.questions.push(...saved);
     adminHooks.onCloseModal('modal-admin-bulk');
     adminHooks.onToast(`Đã thêm ${saved.length} câu hỏi lên Cloud!`);

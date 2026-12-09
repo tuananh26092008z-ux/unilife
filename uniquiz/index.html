@@ -34,6 +34,11 @@
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
   <script src="https://unpkg.com/lucide@latest"></script>
 
+  <!-- Client-side Document Importers (.docx, .xlsx/.csv, .pdf) -->
+  <script src="https://cdn.jsdelivr.net/npm/mammoth@1.8.0/mammoth.browser.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
+
   <link rel="stylesheet" href="./css/styles.css" />
 </head>
 <body class="bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 min-h-screen antialiased selection:bg-indigo-500/30">
@@ -341,34 +346,72 @@
     </form>
   </div>
 
-  <!-- Modal: Admin Bulk Paste -->
+  <!-- Modal: Admin File Upload & Bulk Paste -->
   <div id="modal-admin-bulk" class="modal fixed inset-0 z-50 hidden items-center justify-center p-4 bg-slate-950/65 backdrop-blur-sm">
-    <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden animate-fade-up max-h-[92vh] flex flex-col">
+    <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-3xl shadow-2xl overflow-hidden animate-fade-up max-h-[92vh] flex flex-col">
       <div class="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-        <h3 class="font-extrabold text-base">Nhập hàng loạt câu hỏi (Bulk Paste)</h3>
+        <div>
+          <h3 class="font-extrabold text-base">Nhập đề nhanh từ File hoặc Văn bản</h3>
+          <p class="text-[11px] text-slate-400">Hỗ trợ .docx (tự nhận đáp án bôi đậm/gạch chân), .pdf, .xlsx, .csv, .txt</p>
+        </div>
         <button type="button" onclick="uqCloseModal('modal-admin-bulk')" class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
-      <div class="p-5 space-y-3.5 overflow-y-auto">
+      <div class="p-5 space-y-4 overflow-y-auto">
         <input id="admin-bulk-subject-id" type="hidden" />
-        <div>
-          <label class="block text-xs font-bold mb-1">Lưu vào chương</label>
-          <select id="admin-bulk-chapter-id" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs"></select>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+          <div>
+            <label class="block text-xs font-bold mb-1">Lưu vào chương</label>
+            <select id="admin-bulk-chapter-id" onchange="uqAdminBulkChapterChanged()" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs"></select>
+          </div>
+          <div class="flex flex-wrap items-center sm:justify-end gap-2">
+            <button type="button" onclick="uqAdminDownloadTemplate('csv')" class="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-[11px] font-bold flex items-center gap-1.5">
+              <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5 text-emerald-500"></i>
+              <span>Tải mẫu Excel/CSV</span>
+            </button>
+            <button type="button" onclick="uqAdminDownloadTemplate('txt')" class="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-[11px] font-bold flex items-center gap-1.5">
+              <i data-lucide="file-text" class="w-3.5 h-3.5 text-indigo-500"></i>
+              <span>Tải mẫu TXT</span>
+            </button>
+          </div>
         </div>
-        <div>
-          <label class="block text-xs font-bold mb-1">Dán danh sách câu hỏi từ Word / PDF / Đề cương</label>
-          <textarea id="admin-bulk-text" rows="8" placeholder="Ví dụ:
-Câu 1: Trong ngôn ngữ C, kiểu dữ liệu nào lưu số nguyên?
-A. float
-B. int
-C. char*
-D. double
-Đáp án: B
-Giải thích: int là kiểu số nguyên tiêu chuẩn." class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono"></textarea>
+
+        <!-- Drag & Drop File Upload Zone -->
+        <label id="admin-bulk-dropzone"
+          ondragover="uqAdminBulkDragOver(event)"
+          ondragleave="uqAdminBulkDragLeave(event)"
+          ondrop="uqAdminBulkDrop(event)"
+          class="cursor-pointer flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-indigo-500 dark:hover:border-indigo-400 bg-slate-50/70 dark:bg-slate-950/50 p-5 text-center transition-colors">
+          <div class="w-11 h-11 rounded-2xl bg-indigo-500/15 text-indigo-500 flex items-center justify-center">
+            <i data-lucide="upload-cloud" class="w-6 h-6"></i>
+          </div>
+          <div>
+            <p class="text-xs font-extrabold">Kéo thả file đề thi vào đây hoặc <span class="text-indigo-500 underline">chọn file từ máy</span></p>
+            <p class="text-[11px] text-slate-400 mt-0.5">Nhận trực tiếp Word (.docx), PDF (.pdf), Excel (.xlsx/.csv) hoặc Text (.txt)</p>
+          </div>
+          <span id="admin-bulk-file-status" class="hidden px-3 py-1 rounded-full text-[11px] font-bold bg-indigo-500/15 text-indigo-600 dark:text-indigo-400"></span>
+          <input id="admin-bulk-file-input" type="file" accept=".docx,.pdf,.xlsx,.xls,.csv,.txt,.md" onchange="uqAdminBulkFileChange(event)" class="hidden" />
+        </label>
+
+        <!-- Direct Text Paste / Extracted Text -->
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between gap-2">
+            <label class="text-xs font-bold">Hoặc dán trực tiếp văn bản câu hỏi (hỗ trợ đáp án cùng dòng &amp; bảng đáp án cuối trang)</label>
+          </div>
+          <textarea id="admin-bulk-text" rows="5" placeholder="Ví dụ 1: Câu 1: ... A. ... B. ... C. ... D. ... Đáp án: B
+Ví dụ 2: Có bảng ĐÁP ÁN ở cuối file: 1A 2B 3C 4D" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono"></textarea>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <label class="flex items-center gap-2 text-xs font-medium cursor-pointer select-none">
+              <input id="admin-bulk-skip-dups" type="checkbox" checked onchange="uqAdminBulkToggleSkipDups()" class="rounded text-indigo-600" />
+              <span>Tự động bỏ qua câu trùng lặp với ngân hàng hiện có</span>
+            </label>
+            <button type="button" onclick="uqAdminPreviewBulk()" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold">
+              Phân tích văn bản
+            </button>
+          </div>
         </div>
-        <button type="button" onclick="uqAdminPreviewBulk()" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold">
-          Phân tích &amp; Xem trước
-        </button>
-        <div id="admin-bulk-preview" class="space-y-2"></div>
+
+        <div id="admin-bulk-preview" class="space-y-3"></div>
       </div>
       <div class="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex justify-end gap-2">
         <button type="button" onclick="uqCloseModal('modal-admin-bulk')" class="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold">Đóng</button>
