@@ -1,0 +1,882 @@
+import { GEMINI_KEY_STORAGE } from './config.js';
+import {
+  state,
+  escapeHTML,
+  renderRichText,
+  generateId,
+  getSubjectById,
+  getQuestionsBySubject
+} from './state.js';
+import {
+  upsertSubject,
+  deleteSubjectAndQuestions,
+  upsertQuestion,
+  upsertQuestionsBatch,
+  deleteQuestionDoc
+} from './firebase.js';
+import { parseBulkQuestions, generateQuestionsWithGemini } from './parser.js';
+
+const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
+
+let adminHooks = {
+  onToast: () => {},
+  onConfirm: () => {},
+  onOpenModal: () => {},
+  onCloseModal: () => {},
+  onDataChanged: () => {}
+};
+
+let bulkPreviewItems = [];
+let aiPreviewItems = [];
+
+export function initAdminUI(callbacks = {}) {
+  adminHooks = { ...adminHooks, ...callbacks };
+}
+
+export function renderAdminStudio() {
+  const container = document.getElementById('view-admin');
+  if (!container) return;
+
+  if (!state.isAdmin) {
+    container.innerHTML = `
+      <div class="max-w-lg mx-auto rounded-2xl bg-white dark:bg-slate-900 border border-rose-500/30 p-8 text-center space-y-3">
+        <div class="w-12 h-12 mx-auto rounded-2xl bg-rose-500/15 text-rose-500 flex items-center justify-center">
+          <i data-lucide="shield-alert" class="w-6 h-6"></i>
+        </div>
+        <h2 class="text-lg font-extrabold">Không có quyền Admin</h2>
+        <p class="text-xs text-slate-500 dark:text-slate-400">Chỉ tài khoản quản trị viên được cấu hình trong hệ thống mới có thể thêm môn học, tài liệu và câu hỏi.</p>
+      </div>
+    `;
+    if (window.lucide) window.lucide.createIcons();
+    return;
+  }
+
+  if (!state.adminSelectedSubjectId && state.subjects.length > 0) {
+    state.adminSelectedSubjectId = state.subjects[0].id;
+  }
+  const activeSub = getSubjectById(state.adminSelectedSubjectId);
+
+  container.innerHTML = `
+    <div class="space-y-6 animate-fade-up">
+      <!-- Admin Header -->
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 text-[11px] font-bold mb-1">
+            <i data-lucide="shield-check" class="w-3.5 h-3.5"></i>
+            <span>ADMIN STUDIO</span>
+          </div>
+          <h2 class="text-2xl font-extrabold tracking-tight">Quản trị Giáo trình &amp; Ngân hàng Đề</h2>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <button onclick="uqAdminOpenSubjectModal()" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5">
+            <i data-lucide="plus" class="w-4 h-4"></i>
+            <span>Tạo môn học</span>
+          </button>
+          <button onclick="uqAdminExportJSON()" class="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-semibold flex items-center gap-1.5">
+            <i data-lucide="download" class="w-3.5 h-3.5 text-indigo-500"></i>
+            <span>Xuất JSON</span>
+          </button>
+          <label class="cursor-pointer px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-semibold flex items-center gap-1.5">
+            <i data-lucide="upload" class="w-3.5 h-3.5 text-emerald-500"></i>
+            <span>Nhập JSON</span>
+            <input type="file" accept=".json" onchange="uqAdminImportJSON(event)" class="hidden" />
+          </label>
+        </div>
+      </div>
+
+      ${state.subjects.length === 0 ? `
+        <div class="rounded-2xl bg-white dark:bg-slate-900 border border-dashed border-slate-300 dark:border-slate-700 p-10 text-center space-y-3">
+          <p class="text-sm font-bold">Chưa có môn học nào trong cơ sở dữ liệu</p>
+          <p class="text-xs text-slate-500">Bấm "Tạo môn học" để bắt đầu thêm môn của Đại học Phenikaa.</p>
+          <button onclick="uqAdminOpenSubjectModal()" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold">+ Tạo môn học đầu tiên</button>
+        </div>
+      ` : `
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          <!-- Subject Sidebar List -->
+          <aside class="lg:col-span-4 xl:col-span-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3 space-y-1.5">
+            <p class="px-2 py-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">Danh sách môn (${state.subjects.length})</p>
+            ${state.subjects.map(sub => {
+              const isSelected = sub.id === activeSub?.id;
+              const qCount = getQuestionsBySubject(sub.id).length;
+              return `
+                <button onclick="uqAdminSelectSubject('${sub.id}')" class="w-full text-left px-3 py-2.5 rounded-xl transition-colors flex items-center justify-between gap-2 ${isSelected ? 'bg-indigo-600 text-white' : 'hover:bg-slate-100 dark:hover:bg-slate-800'}">
+                  <div class="min-w-0">
+                    <p class="text-xs font-extrabold truncate">${escapeHTML(sub.name)}</p>
+                    <p class="text-[11px] ${isSelected ? 'text-indigo-100' : 'text-slate-400'} truncate">
+                      ${sub.code ? escapeHTML(sub.code) + ' · ' : ''}${qCount} câu
+                    </p>
+                  </div>
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${sub.published ? (isSelected ? 'bg-white/20 text-white' : 'bg-emerald-500/15 text-emerald-500') : (isSelected ? 'bg-amber-400 text-slate-900' : 'bg-amber-500/15 text-amber-500')}">
+                    ${sub.published ? 'Công khai' : 'Nháp'}
+                  </span>
+                </button>
+              `;
+            }).join('')}
+          </aside>
+
+          <!-- Selected Subject Workspace -->
+          <div class="lg:col-span-8 xl:col-span-9 space-y-4">
+            ${activeSub ? renderAdminSubjectPanelHTML(activeSub) : ''}
+          </div>
+        </div>
+      `}
+    </div>
+  `;
+
+  if (window.lucide) window.lucide.createIcons();
+}
+
+function renderAdminSubjectPanelHTML(sub) {
+  const allQs = getQuestionsBySubject(sub.id);
+  const chapters = Array.isArray(sub.chapters) ? sub.chapters : [];
+  const materials = Array.isArray(sub.materials) ? sub.materials : [];
+  const chapterFilter = state.adminQuestionFilter.chapterId || 'all';
+  const search = (state.adminQuestionFilter.search || '').trim().toLowerCase();
+
+  const filteredQs = allQs.filter(q => {
+    if (chapterFilter !== 'all' && q.chapterId !== chapterFilter) return false;
+    if (search) {
+      const hay = `${q.prompt} ${q.options.join(' ')} ${q.explanation || ''}`.toLowerCase();
+      if (!hay.includes(search)) return false;
+    }
+    return true;
+  });
+
+  const chapterNameMap = new Map(chapters.map(c => [c.id, c.name]));
+
+  return `
+    <!-- Subject Control Header -->
+    <div class="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <div class="flex items-center gap-2 flex-wrap">
+            ${sub.code ? `<span class="px-2 py-0.5 rounded-md bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 text-xs font-bold">${escapeHTML(sub.code)}</span>` : ''}
+            <h3 class="text-lg font-extrabold">${escapeHTML(sub.name)}</h3>
+          </div>
+          <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">${escapeHTML(sub.description || 'Chưa có mô tả')}</p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <button onclick="uqAdminTogglePublish('${sub.id}')" class="px-3 py-2 rounded-xl text-xs font-bold ${sub.published ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' : 'bg-amber-500/15 text-amber-600 dark:text-amber-400'}">
+            ${sub.published ? 'Đang Công khai (Bấm để ẩn)' : 'Đang Nháp (Bấm để Công khai)'}
+          </button>
+          <button onclick="uqAdminOpenSubjectModal('${sub.id}')" class="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold">Sửa môn</button>
+          <button onclick="uqAdminDeleteSubject('${sub.id}')" class="px-3 py-2 rounded-xl bg-rose-500/10 text-rose-500 text-xs font-bold">Xóa</button>
+        </div>
+      </div>
+
+      <!-- Sub-tabs -->
+      <div class="flex flex-wrap gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+        <button onclick="uqAdminSetSubTab('questions')" class="px-3.5 py-2 rounded-xl text-xs font-bold ${state.adminSubTab === 'questions' ? 'bg-indigo-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'}">
+          Câu hỏi (${allQs.length})
+        </button>
+        <button onclick="uqAdminSetSubTab('chapters')" class="px-3.5 py-2 rounded-xl text-xs font-bold ${state.adminSubTab === 'chapters' ? 'bg-indigo-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'}">
+          Chương / Bộ đề (${chapters.length})
+        </button>
+        <button onclick="uqAdminSetSubTab('materials')" class="px-3.5 py-2 rounded-xl text-xs font-bold ${state.adminSubTab === 'materials' ? 'bg-indigo-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'}">
+          Tài liệu giáo trình (${materials.length})
+        </button>
+      </div>
+    </div>
+
+    ${state.adminSubTab === 'questions' ? `
+      <div class="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4">
+        <!-- Quick Import Actions -->
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-2">
+            <button onclick="uqAdminOpenQuestionModal('${sub.id}')" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5">
+              <i data-lucide="plus" class="w-4 h-4"></i>
+              <span>Thêm 1 câu</span>
+            </button>
+            <button onclick="uqAdminOpenBulkModal('${sub.id}')" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5">
+              <i data-lucide="file-text" class="w-4 h-4"></i>
+              <span>Dán hàng loạt</span>
+            </button>
+            <button onclick="uqAdminOpenAIModal('${sub.id}')" class="px-3.5 py-2 rounded-xl bg-gradient-to-r from-violet-600 to-fuchsia-600 hover:opacity-95 text-white text-xs font-bold flex items-center gap-1.5">
+              <i data-lucide="sparkles" class="w-4 h-4"></i>
+              <span>AI tạo từ giáo trình</span>
+            </button>
+          </div>
+          <span class="text-xs text-slate-400">Hiển thị ${filteredQs.length}/${allQs.length} câu</span>
+        </div>
+
+        <!-- Filters -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <input type="text" value="${escapeHTML(state.adminQuestionFilter.search)}" oninput="uqAdminSetQuestionSearch(this.value)" placeholder="Tìm nội dung câu hỏi hoặc đáp án..." class="px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          <select onchange="uqAdminSetQuestionChapter(this.value)" class="px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs">
+            <option value="all" ${chapterFilter === 'all' ? 'selected' : ''}>Tất cả chương</option>
+            ${chapters.map(c => `<option value="${c.id}" ${chapterFilter === c.id ? 'selected' : ''}>${escapeHTML(c.name)}</option>`).join('')}
+            <option value="general" ${chapterFilter === 'general' ? 'selected' : ''}>Tổng hợp / Chung</option>
+          </select>
+        </div>
+
+        <!-- Question List -->
+        <div class="space-y-3">
+          ${filteredQs.length === 0 ? `
+            <div class="p-8 text-center text-xs text-slate-400 border border-dashed border-slate-200 dark:border-slate-800 rounded-xl">
+              Chưa có câu hỏi nào khớp bộ lọc.
+            </div>
+          ` : filteredQs.map((q, idx) => {
+            const chName = chapterNameMap.get(q.chapterId) || 'Tổng hợp';
+            return `
+              <div class="p-4 rounded-xl bg-slate-50/70 dark:bg-slate-950/50 border border-slate-200 dark:border-slate-800 space-y-2.5">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="text-xs font-extrabold text-indigo-500">#${idx + 1}</span>
+                    <span class="px-2 py-0.5 rounded-md bg-white dark:bg-slate-800 text-[11px] font-semibold">${escapeHTML(chName)}</span>
+                    <span class="px-2 py-0.5 rounded-md bg-slate-200/70 dark:bg-slate-800 text-[11px] font-semibold">${q.type === 'multiple' ? 'Nhiều đáp án' : '1 đáp án'}</span>
+                  </div>
+                  <div class="flex items-center gap-1.5">
+                    <button onclick="uqAdminOpenQuestionModal('${sub.id}', '${q.id}')" class="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 hover:bg-indigo-500/15 text-xs font-semibold">Sửa</button>
+                    <button onclick="uqAdminDeleteQuestion('${q.id}')" class="px-2.5 py-1 rounded-lg bg-rose-500/10 text-rose-500 text-xs font-semibold">Xóa</button>
+                  </div>
+                </div>
+                <div class="text-sm font-semibold">${renderRichText(q.prompt)}</div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs">
+                  ${q.options.map((opt, oIdx) => {
+                    const isCor = q.correctIndices.includes(oIdx);
+                    return `
+                      <div class="px-2.5 py-1.5 rounded-lg border ${isCor ? 'bg-emerald-500/10 border-emerald-500/40 text-emerald-700 dark:text-emerald-300 font-bold' : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'}">
+                        ${LETTERS[oIdx]}. ${escapeHTML(opt)}
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    ` : state.adminSubTab === 'chapters' ? `
+      <div class="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4">
+        <form onsubmit="uqAdminAddChapter(event, '${sub.id}')" class="flex flex-col sm:flex-row gap-2">
+          <input id="admin-new-chapter-name" type="text" required placeholder="Tên chương mới (vd: Chương 1: Tổng quan về mạng máy tính)..." class="flex-1 px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs" />
+          <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shrink-0">+ Thêm chương</button>
+        </form>
+
+        <div class="space-y-2">
+          ${chapters.length === 0 ? `
+            <p class="text-xs text-slate-400 text-center py-6">Chưa có chương nào. Bạn có thể tạo các chương để sắp xếp câu hỏi khoa học hơn.</p>
+          ` : chapters.map((ch, idx) => {
+            const count = allQs.filter(q => q.chapterId === ch.id).length;
+            return `
+              <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 flex items-center justify-between gap-3">
+                <div>
+                  <p class="text-sm font-bold">${idx + 1}. ${escapeHTML(ch.name)}</p>
+                  <p class="text-[11px] text-slate-400">${count} câu hỏi</p>
+                </div>
+                <button onclick="uqAdminDeleteChapter('${sub.id}', '${ch.id}')" class="px-3 py-1.5 rounded-lg bg-rose-500/10 text-rose-500 text-xs font-bold">Xóa chương</button>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    ` : `
+      <div class="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4">
+        <div class="flex items-center justify-between">
+          <p class="text-xs text-slate-500">Đăng link PDF, Google Drive, Slide hoặc Repo GitHub của môn học để bạn bè xem ôn tập.</p>
+          <button onclick="uqAdminOpenMaterialModal('${sub.id}')" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shrink-0">+ Thêm tài liệu</button>
+        </div>
+
+        <div class="space-y-2.5">
+          ${materials.length === 0 ? `
+            <p class="text-xs text-slate-400 text-center py-6">Chưa có tài liệu nào cho môn này.</p>
+          ` : materials.map(mat => `
+            <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div class="min-w-0 space-y-0.5">
+                <span class="text-[10px] font-bold uppercase text-indigo-500">${escapeHTML(mat.category || 'Giáo trình')}</span>
+                <p class="text-sm font-bold truncate">${escapeHTML(mat.title)}</p>
+                <p class="text-[11px] text-slate-400 truncate">${escapeHTML(mat.url || '')}</p>
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                <button onclick="uqAdminOpenMaterialModal('${sub.id}', '${mat.id}')" class="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 text-xs font-semibold">Sửa</button>
+                <button onclick="uqAdminDeleteMaterial('${sub.id}', '${mat.id}')" class="px-2.5 py-1.5 rounded-lg bg-rose-500/10 text-rose-500 text-xs font-semibold">Xóa</button>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    `}
+  `;
+}
+
+/* ==================== ADMIN ACTIONS & MODALS ==================== */
+
+export function openAdminSubjectModal(subjectId = null) {
+  const sub = subjectId ? getSubjectById(subjectId) : null;
+  document.getElementById('admin-sub-id').value = sub?.id || '';
+  document.getElementById('admin-sub-code').value = sub?.code || '';
+  document.getElementById('admin-sub-name').value = sub?.name || '';
+  document.getElementById('admin-sub-desc').value = sub?.description || '';
+  document.getElementById('admin-sub-color').value = sub?.color || 'indigo';
+  document.getElementById('admin-sub-published').checked = Boolean(sub?.published);
+  document.getElementById('modal-admin-subject-title').textContent = sub ? 'Chỉnh sửa môn học' : 'Tạo môn học mới';
+  adminHooks.onOpenModal('modal-admin-subject');
+}
+
+export async function saveAdminSubjectForm(e) {
+  e.preventDefault();
+  if (!state.isAdmin) return;
+
+  const id = document.getElementById('admin-sub-id').value.trim();
+  const existing = id ? getSubjectById(id) : null;
+  const name = document.getElementById('admin-sub-name').value.trim();
+  if (!name) return;
+
+  const subjectObj = {
+    id: id || generateId('sub'),
+    code: document.getElementById('admin-sub-code').value.trim(),
+    name,
+    description: document.getElementById('admin-sub-desc').value.trim(),
+    color: document.getElementById('admin-sub-color').value,
+    published: document.getElementById('admin-sub-published').checked,
+    chapters: existing?.chapters || [{ id: generateId('ch'), name: 'Chương 1: Tổng quan' }],
+    materials: existing?.materials || [],
+    order: existing?.order || state.subjects.length + 1,
+    createdAt: existing?.createdAt || Date.now()
+  };
+
+  try {
+    const saved = await upsertSubject(subjectObj);
+    const idx = state.subjects.findIndex(s => s.id === saved.id);
+    if (idx >= 0) state.subjects[idx] = saved;
+    else state.subjects.push(saved);
+    state.adminSelectedSubjectId = saved.id;
+    adminHooks.onCloseModal('modal-admin-subject');
+    adminHooks.onToast(id ? 'Đã cập nhật môn học!' : 'Đã tạo môn học mới!');
+    adminHooks.onDataChanged();
+  } catch (err) {
+    adminHooks.onToast('Lỗi lưu môn học: ' + err.message, 'error');
+  }
+}
+
+export async function togglePublishSubject(subjectId) {
+  if (!state.isAdmin) return;
+  const sub = getSubjectById(subjectId);
+  if (!sub) return;
+  try {
+    const updated = await upsertSubject({ ...sub, published: !sub.published });
+    const idx = state.subjects.findIndex(s => s.id === updated.id);
+    if (idx >= 0) state.subjects[idx] = updated;
+    adminHooks.onToast(updated.published ? 'Đã công khai môn học cho mọi người!' : 'Đã chuyển môn học về Nháp.');
+    adminHooks.onDataChanged();
+  } catch (err) {
+    adminHooks.onToast('Lỗi cập nhật: ' + err.message, 'error');
+  }
+}
+
+export function deleteAdminSubject(subjectId) {
+  if (!state.isAdmin) return;
+  const sub = getSubjectById(subjectId);
+  if (!sub) return;
+  adminHooks.onConfirm(
+    `Xóa môn "${sub.name}"?`,
+    'Toàn bộ chương, tài liệu và câu hỏi thuộc môn này sẽ bị xóa vĩnh viễn.',
+    async () => {
+      try {
+        await deleteSubjectAndQuestions(subjectId);
+        state.subjects = state.subjects.filter(s => s.id !== subjectId);
+        state.questions = state.questions.filter(q => q.subjectId !== subjectId);
+        state.adminSelectedSubjectId = state.subjects[0]?.id || null;
+        adminHooks.onToast('Đã xóa môn học và các câu hỏi liên quan.', 'info');
+        adminHooks.onDataChanged();
+      } catch (err) {
+        adminHooks.onToast('Lỗi xóa môn học: ' + err.message, 'error');
+      }
+    }
+  );
+}
+
+export async function addAdminChapter(e, subjectId) {
+  e.preventDefault();
+  if (!state.isAdmin) return;
+  const input = document.getElementById('admin-new-chapter-name');
+  const name = input?.value.trim();
+  const sub = getSubjectById(subjectId);
+  if (!name || !sub) return;
+
+  const chapters = [...(sub.chapters || []), { id: generateId('ch'), name }];
+  try {
+    const saved = await upsertSubject({ ...sub, chapters });
+    const idx = state.subjects.findIndex(s => s.id === saved.id);
+    if (idx >= 0) state.subjects[idx] = saved;
+    input.value = '';
+    adminHooks.onToast('Đã thêm chương mới!');
+    adminHooks.onDataChanged();
+  } catch (err) {
+    adminHooks.onToast('Lỗi thêm chương: ' + err.message, 'error');
+  }
+}
+
+export function deleteAdminChapter(subjectId, chapterId) {
+  if (!state.isAdmin) return;
+  const sub = getSubjectById(subjectId);
+  if (!sub) return;
+  adminHooks.onConfirm(
+    'Xóa chương này?',
+    'Các câu hỏi thuộc chương sẽ giữ lại trong mục Tổng hợp để không bị mất dữ liệu.',
+    async () => {
+      try {
+        const chapters = (sub.chapters || []).filter(c => c.id !== chapterId);
+        const saved = await upsertSubject({ ...sub, chapters });
+        const idx = state.subjects.findIndex(s => s.id === saved.id);
+        if (idx >= 0) state.subjects[idx] = saved;
+        adminHooks.onToast('Đã xóa chương.', 'info');
+        adminHooks.onDataChanged();
+      } catch (err) {
+        adminHooks.onToast('Lỗi xóa chương: ' + err.message, 'error');
+      }
+    }
+  );
+}
+
+/* ----- Materials ----- */
+export function openAdminMaterialModal(subjectId, materialId = null) {
+  const sub = getSubjectById(subjectId);
+  if (!sub) return;
+  const mat = materialId ? (sub.materials || []).find(m => m.id === materialId) : null;
+  document.getElementById('admin-mat-subject-id').value = subjectId;
+  document.getElementById('admin-mat-id').value = mat?.id || '';
+  document.getElementById('admin-mat-title').value = mat?.title || '';
+  document.getElementById('admin-mat-category').value = mat?.category || 'Giáo trình / Slide';
+  document.getElementById('admin-mat-url').value = mat?.url || '';
+  document.getElementById('admin-mat-note').value = mat?.note || '';
+  adminHooks.onOpenModal('modal-admin-material');
+}
+
+export async function saveAdminMaterialForm(e) {
+  e.preventDefault();
+  if (!state.isAdmin) return;
+  const subjectId = document.getElementById('admin-mat-subject-id').value;
+  const matId = document.getElementById('admin-mat-id').value.trim();
+  const sub = getSubjectById(subjectId);
+  if (!sub) return;
+
+  const entry = {
+    id: matId || generateId('mat'),
+    title: document.getElementById('admin-mat-title').value.trim(),
+    category: document.getElementById('admin-mat-category').value,
+    url: document.getElementById('admin-mat-url').value.trim(),
+    note: document.getElementById('admin-mat-note').value.trim()
+  };
+
+  const materials = [...(sub.materials || [])];
+  const idx = materials.findIndex(m => m.id === entry.id);
+  if (idx >= 0) materials[idx] = entry;
+  else materials.push(entry);
+
+  try {
+    const saved = await upsertSubject({ ...sub, materials });
+    const sIdx = state.subjects.findIndex(s => s.id === saved.id);
+    if (sIdx >= 0) state.subjects[sIdx] = saved;
+    adminHooks.onCloseModal('modal-admin-material');
+    adminHooks.onToast('Đã lưu tài liệu!');
+    adminHooks.onDataChanged();
+  } catch (err) {
+    adminHooks.onToast('Lỗi lưu tài liệu: ' + err.message, 'error');
+  }
+}
+
+export function deleteAdminMaterial(subjectId, matId) {
+  if (!state.isAdmin) return;
+  const sub = getSubjectById(subjectId);
+  if (!sub) return;
+  adminHooks.onConfirm('Xóa tài liệu này?', 'Tài liệu sẽ bị gỡ khỏi môn học.', async () => {
+    try {
+      const materials = (sub.materials || []).filter(m => m.id !== matId);
+      const saved = await upsertSubject({ ...sub, materials });
+      const idx = state.subjects.findIndex(s => s.id === saved.id);
+      if (idx >= 0) state.subjects[idx] = saved;
+      adminHooks.onToast('Đã xóa tài liệu.', 'info');
+      adminHooks.onDataChanged();
+    } catch (err) {
+      adminHooks.onToast('Lỗi xóa tài liệu: ' + err.message, 'error');
+    }
+  });
+}
+
+/* ----- Single Question Modal ----- */
+function populateChapterSelect(selectId, subjectId, selectedChapterId = null) {
+  const select = document.getElementById(selectId);
+  if (!select) return;
+  const sub = getSubjectById(subjectId);
+  const chapters = sub?.chapters || [];
+  select.innerHTML = [
+    ...chapters.map(c => `<option value="${c.id}">${escapeHTML(c.name)}</option>`),
+    `<option value="general">Tổng hợp / Chung</option>`
+  ].join('');
+  if (selectedChapterId) {
+    select.value = selectedChapterId;
+  }
+}
+
+function renderQuestionOptionInputs(options = ['', '', '', ''], correctIndices = [0], isMultiple = false) {
+  const box = document.getElementById('admin-q-options-list');
+  if (!box) return;
+  box.innerHTML = options
+    .map((opt, idx) => {
+      const checked = correctIndices.includes(idx) ? 'checked' : '';
+      return `
+        <div class="admin-opt-row flex items-center gap-2">
+          <input type="${isMultiple ? 'checkbox' : 'radio'}" name="admin-q-correct" value="${idx}" ${checked} class="w-4 h-4 text-emerald-600 focus:ring-emerald-500 shrink-0" title="Đáp án đúng" />
+          <span class="w-6 text-xs font-extrabold text-slate-500 shrink-0">${LETTERS[idx]}.</span>
+          <input type="text" value="${escapeHTML(opt)}" placeholder="Nội dung đáp án ${LETTERS[idx]}..." class="admin-opt-input flex-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs" />
+          ${options.length > 2 ? `
+            <button type="button" onclick="uqAdminRemoveOptionRow(${idx})" class="p-1.5 rounded-lg text-rose-500 hover:bg-rose-500/10" title="Xóa lựa chọn">
+              <i data-lucide="x" class="w-3.5 h-3.5"></i>
+            </button>
+          ` : ''}
+        </div>
+      `;
+    })
+    .join('');
+  if (window.lucide) window.lucide.createIcons();
+}
+
+function collectCurrentOptionInputs() {
+  const rows = [...document.querySelectorAll('#admin-q-options-list .admin-opt-row')];
+  const options = [];
+  const correctIndices = [];
+  rows.forEach((row, idx) => {
+    const val = row.querySelector('.admin-opt-input')?.value ?? '';
+    const checked = row.querySelector('input[name="admin-q-correct"]')?.checked;
+    options.push(val);
+    if (checked) correctIndices.push(idx);
+  });
+  return { options, correctIndices };
+}
+
+export function openAdminQuestionModal(subjectId, questionId = null) {
+  const q = questionId ? state.questions.find(item => item.id === questionId) : null;
+  document.getElementById('admin-q-id').value = q?.id || '';
+  document.getElementById('admin-q-subject-id').value = subjectId;
+  populateChapterSelect('admin-q-chapter-id', subjectId, q?.chapterId || null);
+
+  const isMulti = q?.type === 'multiple';
+  document.getElementById('admin-q-type').value = isMulti ? 'multiple' : 'single';
+  document.getElementById('admin-q-difficulty').value = q?.difficulty || 'medium';
+  document.getElementById('admin-q-prompt').value = q?.prompt || '';
+  document.getElementById('admin-q-image').value = q?.imageUrl || '';
+  document.getElementById('admin-q-explanation').value = q?.explanation || '';
+  document.getElementById('modal-admin-q-title').textContent = q ? 'Chỉnh sửa câu hỏi' : 'Thêm câu hỏi mới';
+
+  renderQuestionOptionInputs(
+    q?.options?.length >= 2 ? q.options : ['', '', '', ''],
+    q?.correctIndices?.length ? q.correctIndices : [0],
+    isMulti
+  );
+  updateQuestionLivePreview();
+  adminHooks.onOpenModal('modal-admin-question');
+}
+
+export function onAdminQuestionTypeChange() {
+  const isMulti = document.getElementById('admin-q-type').value === 'multiple';
+  const { options, correctIndices } = collectCurrentOptionInputs();
+  const normalized = correctIndices.length > 0 ? (isMulti ? correctIndices : [correctIndices[0]]) : [0];
+  renderQuestionOptionInputs(options, normalized, isMulti);
+}
+
+export function addAdminOptionRow() {
+  const isMulti = document.getElementById('admin-q-type').value === 'multiple';
+  const { options, correctIndices } = collectCurrentOptionInputs();
+  if (options.length >= 6) {
+    adminHooks.onToast('Tối đa 6 lựa chọn (A–F).', 'warning');
+    return;
+  }
+  options.push('');
+  renderQuestionOptionInputs(options, correctIndices.length ? correctIndices : [0], isMulti);
+}
+
+export function removeAdminOptionRow(removeIdx) {
+  const isMulti = document.getElementById('admin-q-type').value === 'multiple';
+  const { options, correctIndices } = collectCurrentOptionInputs();
+  if (options.length <= 2) return;
+  const nextOpts = options.filter((_, idx) => idx !== removeIdx);
+  const nextCor = correctIndices
+    .filter(i => i !== removeIdx)
+    .map(i => (i > removeIdx ? i - 1 : i));
+  renderQuestionOptionInputs(nextOpts, nextCor.length ? nextCor : [0], isMulti);
+}
+
+export function updateQuestionLivePreview() {
+  const preview = document.getElementById('admin-q-preview');
+  const prompt = document.getElementById('admin-q-prompt')?.value || '';
+  if (!preview) return;
+  preview.innerHTML = prompt.trim()
+    ? renderRichText(prompt)
+    : '<span class="text-slate-400 italic">Xem trước nội dung câu hỏi (hỗ trợ ```code``` và Toán $x^2$)...</span>';
+}
+
+export async function saveAdminQuestionForm(e) {
+  e.preventDefault();
+  if (!state.isAdmin) return;
+
+  const id = document.getElementById('admin-q-id').value.trim();
+  const existing = id ? state.questions.find(item => item.id === id) : null;
+  const subjectId = document.getElementById('admin-q-subject-id').value;
+  const chapterId = document.getElementById('admin-q-chapter-id').value;
+  const type = document.getElementById('admin-q-type').value;
+  const difficulty = document.getElementById('admin-q-difficulty').value;
+  const prompt = document.getElementById('admin-q-prompt').value.trim();
+  const imageUrl = document.getElementById('admin-q-image').value.trim();
+  const explanation = document.getElementById('admin-q-explanation').value.trim();
+
+  const { options, correctIndices } = collectCurrentOptionInputs();
+  const cleanOptions = options.map(o => o.trim());
+  if (!prompt || cleanOptions.some(o => !o)) {
+    adminHooks.onToast('Vui lòng nhập đầy đủ nội dung câu hỏi và các đáp án.', 'warning');
+    return;
+  }
+  if (correctIndices.length === 0) {
+    adminHooks.onToast('Hãy tick chọn ít nhất 1 đáp án đúng.', 'warning');
+    return;
+  }
+
+  try {
+    const saved = await upsertQuestion({
+      id: id || generateId('q'),
+      subjectId,
+      chapterId,
+      type: correctIndices.length > 1 || type === 'multiple' ? 'multiple' : 'single',
+      prompt,
+      imageUrl,
+      options: cleanOptions,
+      correctIndices,
+      explanation,
+      difficulty,
+      createdAt: existing?.createdAt || Date.now()
+    });
+    const idx = state.questions.findIndex(item => item.id === saved.id);
+    if (idx >= 0) state.questions[idx] = saved;
+    else state.questions.push(saved);
+
+    adminHooks.onCloseModal('modal-admin-question');
+    adminHooks.onToast(id ? 'Đã cập nhật câu hỏi!' : 'Đã thêm câu hỏi mới!');
+    adminHooks.onDataChanged();
+  } catch (err) {
+    adminHooks.onToast('Lỗi lưu câu hỏi: ' + err.message, 'error');
+  }
+}
+
+export function deleteAdminQuestion(questionId) {
+  if (!state.isAdmin) return;
+  adminHooks.onConfirm('Xóa câu hỏi này?', 'Câu hỏi sẽ bị xóa khỏi ngân hàng đề trên Cloud.', async () => {
+    try {
+      await deleteQuestionDoc(questionId);
+      state.questions = state.questions.filter(q => q.id !== questionId);
+      adminHooks.onToast('Đã xóa câu hỏi.', 'info');
+      adminHooks.onDataChanged();
+    } catch (err) {
+      adminHooks.onToast('Lỗi xóa câu hỏi: ' + err.message, 'error');
+    }
+  });
+}
+
+/* ----- Bulk Paste ----- */
+export function openAdminBulkModal(subjectId) {
+  bulkPreviewItems = [];
+  document.getElementById('admin-bulk-subject-id').value = subjectId;
+  populateChapterSelect('admin-bulk-chapter-id', subjectId);
+  document.getElementById('admin-bulk-text').value = '';
+  document.getElementById('admin-bulk-preview').innerHTML = '';
+  document.getElementById('admin-bulk-save-btn').disabled = true;
+  adminHooks.onOpenModal('modal-admin-bulk');
+}
+
+export function previewAdminBulk() {
+  const subjectId = document.getElementById('admin-bulk-subject-id').value;
+  const chapterId = document.getElementById('admin-bulk-chapter-id').value;
+  const raw = document.getElementById('admin-bulk-text').value;
+  const { questions, warnings } = parseBulkQuestions(raw, subjectId, chapterId);
+  bulkPreviewItems = questions;
+
+  const box = document.getElementById('admin-bulk-preview');
+  const saveBtn = document.getElementById('admin-bulk-save-btn');
+  saveBtn.disabled = questions.length === 0;
+  saveBtn.textContent = `Lưu ${questions.length} câu lên Cloud`;
+
+  box.innerHTML = `
+    ${warnings.length > 0 ? `
+      <div class="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-700 dark:text-amber-300 space-y-1">
+        <p class="font-bold">Lưu ý khi tách đề (${warnings.length}):</p>
+        ${warnings.map(w => `<p>• ${escapeHTML(w)}</p>`).join('')}
+      </div>
+    ` : ''}
+    ${questions.length === 0 ? `
+      <p class="text-xs text-rose-500 font-semibold">Không tách được câu hỏi nào. Hãy kiểm tra định dạng Câu 1: ... A. ... B. ... Đáp án: A</p>
+    ` : `
+      <p class="text-xs font-bold text-emerald-500">Đã tách thành công ${questions.length} câu hỏi:</p>
+      <div class="space-y-2 max-h-56 overflow-y-auto pr-1">
+        ${questions.map((q, i) => `
+          <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 text-xs space-y-1">
+            <p class="font-bold">${i + 1}. ${escapeHTML(q.prompt.slice(0, 140))}${q.prompt.length > 140 ? '...' : ''}</p>
+            <p class="text-slate-500">Đáp án đúng: <strong class="text-emerald-500">${q.correctIndices.map(c => LETTERS[c]).join(', ')}</strong> (${q.options.length} lựa chọn)</p>
+          </div>
+        `).join('')}
+      </div>
+    `}
+  `;
+}
+
+export async function saveAdminBulk() {
+  if (!state.isAdmin || bulkPreviewItems.length === 0) return;
+  try {
+    const saved = await upsertQuestionsBatch(bulkPreviewItems);
+    state.questions.push(...saved);
+    adminHooks.onCloseModal('modal-admin-bulk');
+    adminHooks.onToast(`Đã thêm ${saved.length} câu hỏi lên Cloud!`);
+    adminHooks.onDataChanged();
+  } catch (err) {
+    adminHooks.onToast('Lỗi lưu hàng loạt: ' + err.message, 'error');
+  }
+}
+
+/* ----- Gemini AI Curriculum Question Generator ----- */
+export function openAdminAIModal(subjectId) {
+  aiPreviewItems = [];
+  document.getElementById('admin-ai-subject-id').value = subjectId;
+  populateChapterSelect('admin-ai-chapter-id', subjectId);
+  try {
+    document.getElementById('admin-ai-key').value = localStorage.getItem(GEMINI_KEY_STORAGE) || '';
+  } catch (_) {}
+  document.getElementById('admin-ai-text').value = '';
+  document.getElementById('admin-ai-preview').innerHTML = '';
+  document.getElementById('admin-ai-save-btn').disabled = true;
+  adminHooks.onOpenModal('modal-admin-ai');
+}
+
+export function saveAdminGeminiKey() {
+  const val = document.getElementById('admin-ai-key').value.trim();
+  try {
+    if (val) localStorage.setItem(GEMINI_KEY_STORAGE, val);
+    else localStorage.removeItem(GEMINI_KEY_STORAGE);
+    adminHooks.onToast(val ? 'Đã lưu Gemini API Key trên trình duyệt Admin!' : 'Đã xóa Gemini API Key', 'info');
+  } catch (_) {}
+}
+
+export async function runAdminAIGenerate() {
+  if (!state.isAdmin) return;
+  const subjectId = document.getElementById('admin-ai-subject-id').value;
+  const chapterId = document.getElementById('admin-ai-chapter-id').value;
+  const sub = getSubjectById(subjectId);
+  const chapterName = sub?.chapters?.find(c => c.id === chapterId)?.name || 'Tổng hợp';
+  const apiKey = document.getElementById('admin-ai-key').value.trim();
+  const curriculumText = document.getElementById('admin-ai-text').value;
+  const count = Number(document.getElementById('admin-ai-count').value) || 5;
+  const difficulty = document.getElementById('admin-ai-difficulty').value;
+
+  const btn = document.getElementById('admin-ai-gen-btn');
+  const prevLabel = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'AI đang đọc giáo trình...';
+
+  try {
+    if (apiKey) {
+      try { localStorage.setItem(GEMINI_KEY_STORAGE, apiKey); } catch (_) {}
+    }
+    const generated = await generateQuestionsWithGemini({
+      curriculumText,
+      subjectName: sub?.name || '',
+      chapterName,
+      subjectId,
+      chapterId,
+      count,
+      difficulty,
+      apiKey
+    });
+    aiPreviewItems = generated;
+    const box = document.getElementById('admin-ai-preview');
+    const saveBtn = document.getElementById('admin-ai-save-btn');
+    saveBtn.disabled = generated.length === 0;
+    saveBtn.textContent = `Lưu ${generated.length} câu đã chọn`;
+
+    box.innerHTML = `
+      <p class="text-xs font-bold text-emerald-500">Gemini đã sinh ${generated.length} câu hỏi bám sát giáo trình (bỏ tick nếu muốn loại bớt):</p>
+      <div class="space-y-2 max-h-60 overflow-y-auto pr-1">
+        ${generated.map((q, i) => `
+          <label class="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 text-xs cursor-pointer">
+            <input type="checkbox" class="admin-ai-pick mt-0.5 rounded text-indigo-600" data-index="${i}" checked />
+            <div class="space-y-1 flex-1">
+              <p class="font-bold">${i + 1}. ${escapeHTML(q.prompt)}</p>
+              <p class="text-slate-500">Đúng: <strong class="text-emerald-500">${q.correctIndices.map(c => LETTERS[c]).join(', ')}</strong> · ${escapeHTML(q.explanation || '')}</p>
+            </div>
+          </label>
+        `).join('')}
+      </div>
+    `;
+  } catch (err) {
+    adminHooks.onToast('Lỗi Gemini AI: ' + err.message, 'error');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = prevLabel;
+  }
+}
+
+export async function saveAdminAIQuestions() {
+  if (!state.isAdmin || aiPreviewItems.length === 0) return;
+  const picks = [...document.querySelectorAll('.admin-ai-pick:checked')].map(el => Number(el.dataset.index));
+  const selected = picks.map(i => aiPreviewItems[i]).filter(Boolean);
+  if (selected.length === 0) {
+    adminHooks.onToast('Hãy chọn ít nhất 1 câu hỏi để lưu.', 'warning');
+    return;
+  }
+  try {
+    const saved = await upsertQuestionsBatch(selected);
+    state.questions.push(...saved);
+    adminHooks.onCloseModal('modal-admin-ai');
+    adminHooks.onToast(`Đã lưu ${saved.length} câu hỏi từ AI lên Cloud!`);
+    adminHooks.onDataChanged();
+  } catch (err) {
+    adminHooks.onToast('Lỗi lưu câu hỏi AI: ' + err.message, 'error');
+  }
+}
+
+/* ----- JSON Export / Import ----- */
+export function exportAdminJSON() {
+  if (!state.isAdmin) return;
+  const payload = {
+    app: 'UniQuiz',
+    exportedAt: new Date().toISOString(),
+    subjects: state.subjects,
+    questions: state.questions
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `uniquiz-bank-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+  adminHooks.onToast('Đã xuất toàn bộ ngân hàng đề ra file JSON!');
+}
+
+export function importAdminJSON(e) {
+  if (!state.isAdmin) return;
+  const file = e.target.files?.[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = async ev => {
+    try {
+      const parsed = JSON.parse(String(ev.target.result || ''));
+      const subjects = Array.isArray(parsed.subjects) ? parsed.subjects : [];
+      const questions = Array.isArray(parsed.questions) ? parsed.questions : [];
+      if (subjects.length === 0 && questions.length === 0) {
+        adminHooks.onToast('File JSON không chứa dữ liệu UniQuiz hợp lệ.', 'error');
+        return;
+      }
+      for (const s of subjects) {
+        await upsertSubject(s);
+      }
+      if (questions.length > 0) {
+        await upsertQuestionsBatch(questions);
+      }
+      adminHooks.onToast(`Đã nhập ${subjects.length} môn và ${questions.length} câu hỏi lên Cloud!`);
+      adminHooks.onDataChanged(true);
+    } catch (err) {
+      adminHooks.onToast('Lỗi đọc file JSON: ' + err.message, 'error');
+    }
+  };
+  reader.readAsText(file);
+  e.target.value = '';
+}

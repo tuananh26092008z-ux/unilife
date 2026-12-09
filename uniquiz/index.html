@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="vi" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>UniQuiz — Luyện tập Trắc nghiệm Phenikaa</title>
+  <meta name="description" content="Hệ thống luyện tập trắc nghiệm theo giáo trình Đại học Phenikaa: Luyện tập, Thi thử, Trị câu sai, Flashcard và Admin Studio." />
+
+  <!-- Google Fonts: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif']
+          }
+        }
+      }
+    };
+  </script>
+
+  <!-- KaTeX (Math Formulas) -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+
+  <!-- Chart.js & Lucide Icons -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <link rel="stylesheet" href="./css/styles.css" />
+</head>
+<body class="bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 min-h-screen antialiased selection:bg-indigo-500/30">
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="fixed top-4 right-4 z-[100] flex flex-col gap-2 max-w-sm w-[calc(100%-2rem)] pointer-events-none"></div>
+
+  <!-- ==================== 1. AUTH GATE (BẮT BUỘC ĐĂNG NHẬP) ==================== -->
+  <section id="view-auth" class="min-h-screen flex items-center justify-center p-4">
+    <div class="w-full max-w-md space-y-5 animate-fade-up">
+      <div class="text-center space-y-2">
+        <div class="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 flex items-center justify-center text-white shadow-xl shadow-indigo-500/25">
+          <i data-lucide="brain-circuit" class="w-7 h-7"></i>
+        </div>
+        <h1 class="text-2xl font-extrabold tracking-tight">UniQuiz Phenikaa</h1>
+        <p class="text-xs text-slate-500 dark:text-slate-400">Đăng nhập để luyện tập trắc nghiệm, lưu lịch sử thi thử và theo dõi câu hay sai của riêng bạn.</p>
+      </div>
+
+      <!-- Warning if config.js is not configured yet -->
+      <div id="auth-config-warning" class="hidden rounded-2xl bg-amber-500/10 border border-amber-500/30 p-4 text-xs text-amber-700 dark:text-amber-300 space-y-1.5">
+        <p class="font-extrabold">Chưa cấu hình Firebase trong <code>js/config.js</code></p>
+        <p>Hãy dán <code>firebaseConfig</code> và email Admin của bạn vào file <code>uniquiz/js/config.js</code> trước khi sử dụng.</p>
+      </div>
+
+      <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 shadow-xl space-y-4">
+        <button onclick="uqAuthGoogle()" class="w-full py-2.5 px-4 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-bold flex items-center justify-center gap-2 transition-colors">
+          <i data-lucide="chrome" class="w-4 h-4 text-indigo-500"></i>
+          <span>Tiếp tục với Google</span>
+        </button>
+
+        <div class="relative flex items-center justify-center">
+          <span class="border-t border-slate-200 dark:border-slate-800 w-full"></span>
+          <span class="px-3 text-[11px] font-semibold text-slate-400 bg-white dark:bg-slate-900 shrink-0">hoặc dùng Email</span>
+          <span class="border-t border-slate-200 dark:border-slate-800 w-full"></span>
+        </div>
+
+        <div class="flex gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/70">
+          <button id="auth-tab-login" type="button" onclick="uqSetAuthMode('login')" class="flex-1 py-2 rounded-xl text-xs font-bold">Đăng nhập</button>
+          <button id="auth-tab-register" type="button" onclick="uqSetAuthMode('register')" class="flex-1 py-2 rounded-xl text-xs font-bold">Đăng ký</button>
+        </div>
+
+        <form onsubmit="uqSubmitEmailAuth(event)" class="space-y-3">
+          <div id="auth-name-wrap" class="hidden">
+            <label class="block text-xs font-semibold mb-1">Họ và tên</label>
+            <input id="auth-display-name" type="text" placeholder="Nguyễn Văn A..." class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold mb-1">Email</label>
+            <input id="auth-email" type="email" required placeholder="sinhvien@gmail.com" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold mb-1">Mật khẩu</label>
+            <input id="auth-password" type="password" required minlength="6" placeholder="Ít nhất 6 ký tự" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          </div>
+          <button id="auth-submit-btn" type="submit" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold transition-colors">
+            Đăng nhập bằng Email
+          </button>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== 2. AUTHENTICATED APP SHELL ==================== -->
+  <div id="app-shell" class="hidden min-h-screen flex flex-col">
+    <!-- Top Navigation -->
+    <header class="sticky top-0 z-30 bg-white/85 dark:bg-slate-900/85 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+        <div class="flex items-center gap-4">
+          <button onclick="uqSwitchView('dashboard')" class="flex items-center gap-2.5 text-left">
+            <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white flex items-center justify-center shadow-md shadow-indigo-500/20">
+              <i data-lucide="brain-circuit" class="w-5 h-5"></i>
+            </div>
+            <div class="hidden sm:block">
+              <h1 class="text-base font-extrabold leading-none">UniQuiz</h1>
+              <p class="text-[10px] font-semibold text-slate-400 mt-0.5">Phenikaa Quiz Hub</p>
+            </div>
+          </button>
+
+          <nav class="flex items-center gap-1">
+            <button data-uq-nav="dashboard" onclick="uqSwitchView('dashboard')" class="px-3 py-1.5 rounded-xl text-xs font-bold transition-colors">
+              Môn học
+            </button>
+            <button data-uq-nav="history" onclick="uqSwitchView('history')" class="px-3 py-1.5 rounded-xl text-xs font-bold transition-colors">
+              Lịch sử
+            </button>
+            <button id="nav-admin-btn" data-uq-nav="admin" onclick="uqSwitchView('admin')" class="hidden px-3 py-1.5 rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5">
+              <i data-lucide="shield-check" class="w-3.5 h-3.5"></i>
+              <span>Admin Studio</span>
+            </button>
+          </nav>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <div id="global-loading" class="hidden text-xs font-semibold text-indigo-500 flex items-center gap-1.5 mr-1">
+            <i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i>
+            <span class="hidden md:inline">Đang tải...</span>
+          </div>
+
+          <div class="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800">
+            <span id="user-badge-name" class="text-xs font-bold max-w-[140px] truncate">...</span>
+            <span id="user-badge-role">...</span>
+          </div>
+
+          <button onclick="uqToggleTheme()" title="Đổi giao diện Sáng/Tối" class="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700">
+            <i data-lucide="sun-moon" class="w-4 h-4"></i>
+          </button>
+
+          <button onclick="uqLogout()" title="Đăng xuất" class="px-3 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-500 text-xs font-bold flex items-center gap-1.5">
+            <i data-lucide="log-out" class="w-3.5 h-3.5"></i>
+            <span class="hidden sm:inline">Đăng xuất</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Content Views -->
+    <main class="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8">
+      <section id="view-dashboard"></section>
+      <section id="view-subject" class="hidden"></section>
+      <section id="view-quiz" class="hidden"></section>
+      <section id="view-history" class="hidden"></section>
+      <section id="view-admin" class="hidden"></section>
+    </main>
+  </div>
+
+  <!-- ==================== MODALS ==================== -->
+
+  <!-- Modal: Exam Setup -->
+  <div id="modal-exam-setup" class="modal fixed inset-0 z-50 hidden items-center justify-center p-4 bg-slate-950/65 backdrop-blur-sm">
+    <form onsubmit="uqStartExamFromModal(event)" class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden animate-fade-up">
+      <div class="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <h3 class="font-extrabold text-base">Thiết lập Đề Thi thử</h3>
+        <button type="button" onclick="uqCloseModal('modal-exam-setup')" class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="p-5 space-y-4">
+        <input id="exam-setup-subject-id" type="hidden" />
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-bold mb-1">Số lượng câu hỏi</label>
+            <input id="exam-setup-count" type="number" min="1" max="200" value="20" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold mb-1">Thời gian (phút)</label>
+            <input id="exam-setup-duration" type="number" min="1" max="180" value="20" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold" />
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-bold mb-1.5">Phạm vi chương</label>
+          <div id="exam-setup-chapters" class="space-y-1.5 max-h-48 overflow-y-auto"></div>
+        </div>
+      </div>
+      <div class="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex justify-end gap-2">
+        <button type="button" onclick="uqCloseModal('modal-exam-setup')" class="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold">Hủy</button>
+        <button type="submit" class="px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-bold">Bắt đầu làm bài</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Modal: Admin Subject -->
+  <div id="modal-admin-subject" class="modal fixed inset-0 z-50 hidden items-center justify-center p-4 bg-slate-950/65 backdrop-blur-sm">
+    <form onsubmit="uqAdminSaveSubject(event)" class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden animate-fade-up">
+      <div class="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <h3 id="modal-admin-subject-title" class="font-extrabold text-base">Tạo môn học</h3>
+        <button type="button" onclick="uqCloseModal('modal-admin-subject')" class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="p-5 space-y-3.5">
+        <input id="admin-sub-id" type="hidden" />
+        <div class="grid grid-cols-3 gap-3">
+          <div>
+            <label class="block text-xs font-bold mb-1">Mã môn</label>
+            <input id="admin-sub-code" type="text" placeholder="IT1010" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs" />
+          </div>
+          <div class="col-span-2">
+            <label class="block text-xs font-bold mb-1">Màu hiển thị</label>
+            <select id="admin-sub-color" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs">
+              <option value="indigo">Tím chàm (Indigo)</option>
+              <option value="emerald">Xanh ngọc (Emerald)</option>
+              <option value="sky">Xanh dương (Sky)</option>
+              <option value="violet">Tím (Violet)</option>
+              <option value="amber">Vàng cam (Amber)</option>
+              <option value="rose">Hồng đỏ (Rose)</option>
+            </select>
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-bold mb-1">Tên môn học *</label>
+          <input id="admin-sub-name" type="text" required placeholder="Nhập môn Lập trình C / Triết học Mác-Lênin..." class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold mb-1">Mô tả ngắn</label>
+          <textarea id="admin-sub-desc" rows="2" placeholder="Theo giáo trình Đại học Phenikaa..." class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs"></textarea>
+        </div>
+        <label class="flex items-center gap-2 text-xs font-semibold cursor-pointer">
+          <input id="admin-sub-published" type="checkbox" class="rounded text-indigo-600" />
+          <span>Công khai ngay cho người tham gia vào luyện tập</span>
+        </label>
+      </div>
+      <div class="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex justify-end gap-2">
+        <button type="button" onclick="uqCloseModal('modal-admin-subject')" class="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold">Hủy</button>
+        <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold">Lưu môn học</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Modal: Admin Material -->
+  <div id="modal-admin-material" class="modal fixed inset-0 z-50 hidden items-center justify-center p-4 bg-slate-950/65 backdrop-blur-sm">
+    <form onsubmit="uqAdminSaveMaterial(event)" class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden animate-fade-up">
+      <div class="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <h3 class="font-extrabold text-base">Thêm / Sửa Tài liệu Giáo trình</h3>
+        <button type="button" onclick="uqCloseModal('modal-admin-material')" class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="p-5 space-y-3">
+        <input id="admin-mat-subject-id" type="hidden" />
+        <input id="admin-mat-id" type="hidden" />
+        <div>
+          <label class="block text-xs font-bold mb-1">Tiêu đề tài liệu *</label>
+          <input id="admin-mat-title" type="text" required placeholder="Slide Chương 1–3 / Đề cương ôn tập cuối kỳ..." class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold mb-1">Phân loại</label>
+          <select id="admin-mat-category" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs">
+            <option value="Giáo trình / Slide">Giáo trình / Slide</option>
+            <option value="Đề cương ôn tập">Đề cương ôn tập</option>
+            <option value="Đề thi tham khảo">Đề thi tham khảo</option>
+            <option value="Source Code / GitHub">Source Code / GitHub</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-bold mb-1">Đường dẫn (Google Drive / PDF / GitHub) *</label>
+          <input id="admin-mat-url" type="url" required placeholder="https://drive.google.com/..." class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold mb-1">Ghi chú ngắn</label>
+          <textarea id="admin-mat-note" rows="2" placeholder="Chương cần tập trung đọc trước khi làm quiz..." class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs"></textarea>
+        </div>
+      </div>
+      <div class="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex justify-end gap-2">
+        <button type="button" onclick="uqCloseModal('modal-admin-material')" class="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold">Hủy</button>
+        <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold">Lưu tài liệu</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Modal: Admin Single Question -->
+  <div id="modal-admin-question" class="modal fixed inset-0 z-50 hidden items-center justify-center p-4 bg-slate-950/65 backdrop-blur-sm">
+    <form onsubmit="uqAdminSaveQuestion(event)" class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden animate-fade-up max-h-[92vh] flex flex-col">
+      <div class="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <h3 id="modal-admin-q-title" class="font-extrabold text-base">Thêm câu hỏi mới</h3>
+        <button type="button" onclick="uqCloseModal('modal-admin-question')" class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="p-5 space-y-4 overflow-y-auto">
+        <input id="admin-q-id" type="hidden" />
+        <input id="admin-q-subject-id" type="hidden" />
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label class="block text-xs font-bold mb-1">Chương / Bộ đề</label>
+            <select id="admin-q-chapter-id" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs"></select>
+          </div>
+          <div>
+            <label class="block text-xs font-bold mb-1">Loại câu</label>
+            <select id="admin-q-type" onchange="uqAdminOnQuestionTypeChange()" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs">
+              <option value="single">1 đáp án đúng</option>
+              <option value="multiple">Nhiều đáp án đúng</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-bold mb-1">Độ khó</label>
+            <select id="admin-q-difficulty" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs">
+              <option value="easy">Dễ</option>
+              <option value="medium" selected>Trung bình</option>
+              <option value="hard">Khó</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold mb-1">Nội dung câu hỏi * (hỗ trợ ```code``` và Toán $...$)</label>
+          <textarea id="admin-q-prompt" rows="3" required oninput="uqAdminUpdateQuestionPreview()" placeholder="Nhập nội dung câu hỏi..." class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono"></textarea>
+          <div id="admin-q-preview" class="mt-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs"></div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold mb-1">Link ảnh minh họa (tùy chọn)</label>
+          <input id="admin-q-image" type="url" placeholder="https://..." class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs" />
+        </div>
+
+        <div class="space-y-2">
+          <div class="flex items-center justify-between">
+            <label class="text-xs font-bold">Các lựa chọn (tick ô tròn/vuông để chọn đáp án đúng)</label>
+            <button type="button" onclick="uqAdminAddOptionRow()" class="px-2.5 py-1 rounded-lg bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 text-[11px] font-bold">+ Thêm lựa chọn</button>
+          </div>
+          <div id="admin-q-options-list" class="space-y-2"></div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold mb-1">Giải thích đáp án (hiện khi làm bài xong)</label>
+          <textarea id="admin-q-explanation" rows="2" placeholder="Giải thích ngắn gọn theo giáo trình Phenikaa..." class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs"></textarea>
+        </div>
+      </div>
+      <div class="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex justify-end gap-2">
+        <button type="button" onclick="uqCloseModal('modal-admin-question')" class="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold">Hủy</button>
+        <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold">Lưu câu hỏi</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Modal: Admin Bulk Paste -->
+  <div id="modal-admin-bulk" class="modal fixed inset-0 z-50 hidden items-center justify-center p-4 bg-slate-950/65 backdrop-blur-sm">
+    <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden animate-fade-up max-h-[92vh] flex flex-col">
+      <div class="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <h3 class="font-extrabold text-base">Nhập hàng loạt câu hỏi (Bulk Paste)</h3>
+        <button type="button" onclick="uqCloseModal('modal-admin-bulk')" class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="p-5 space-y-3.5 overflow-y-auto">
+        <input id="admin-bulk-subject-id" type="hidden" />
+        <div>
+          <label class="block text-xs font-bold mb-1">Lưu vào chương</label>
+          <select id="admin-bulk-chapter-id" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs"></select>
+        </div>
+        <div>
+          <label class="block text-xs font-bold mb-1">Dán danh sách câu hỏi từ Word / PDF / Đề cương</label>
+          <textarea id="admin-bulk-text" rows="8" placeholder="Ví dụ:
+Câu 1: Trong ngôn ngữ C, kiểu dữ liệu nào lưu số nguyên?
+A. float
+B. int
+C. char*
+D. double
+Đáp án: B
+Giải thích: int là kiểu số nguyên tiêu chuẩn." class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono"></textarea>
+        </div>
+        <button type="button" onclick="uqAdminPreviewBulk()" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold">
+          Phân tích &amp; Xem trước
+        </button>
+        <div id="admin-bulk-preview" class="space-y-2"></div>
+      </div>
+      <div class="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex justify-end gap-2">
+        <button type="button" onclick="uqCloseModal('modal-admin-bulk')" class="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold">Đóng</button>
+        <button id="admin-bulk-save-btn" type="button" onclick="uqAdminSaveBulk()" disabled class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-bold">
+          Lưu lên Cloud
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Admin Gemini AI Question Generator -->
+  <div id="modal-admin-ai" class="modal fixed inset-0 z-50 hidden items-center justify-center p-4 bg-slate-950/65 backdrop-blur-sm">
+    <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden animate-fade-up max-h-[92vh] flex flex-col">
+      <div class="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <h3 class="font-extrabold text-base">AI Tạo câu hỏi từ Giáo trình Phenikaa</h3>
+        <button type="button" onclick="uqCloseModal('modal-admin-ai')" class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="p-5 space-y-3.5 overflow-y-auto">
+        <input id="admin-ai-subject-id" type="hidden" />
+        <div class="space-y-1.5">
+          <label class="block text-xs font-bold">Gemini API Key (chỉ lưu trên trình duyệt Admin)</label>
+          <div class="flex gap-2">
+            <input id="admin-ai-key" type="password" placeholder="Dán Gemini API Key (AIza...)..." class="flex-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono" />
+            <button type="button" onclick="uqAdminSaveGeminiKey()" class="px-3 py-2 rounded-xl bg-slate-200 dark:bg-slate-700 text-xs font-bold">Lưu Key</button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label class="block text-xs font-bold mb-1">Chương đích</label>
+            <select id="admin-ai-chapter-id" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs"></select>
+          </div>
+          <div>
+            <label class="block text-xs font-bold mb-1">Số câu muốn tạo</label>
+            <input id="admin-ai-count" type="number" min="1" max="20" value="5" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold mb-1">Độ khó</label>
+            <select id="admin-ai-difficulty" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs">
+              <option value="easy">Dễ</option>
+              <option value="medium" selected>Trung bình</option>
+              <option value="hard">Khó</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold mb-1">Dán đoạn giáo trình / slide Phenikaa</label>
+          <textarea id="admin-ai-text" rows="6" placeholder="Dán nội dung bài giảng, khái niệm, định lý hoặc đoạn code trong giáo trình..." class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs"></textarea>
+        </div>
+
+        <button id="admin-ai-gen-btn" type="button" onclick="uqAdminRunAI()" class="px-4 py-2 rounded-xl bg-gradient-to-r from-violet-600 to-fuchsia-600 text-white text-xs font-bold">
+          Tạo câu hỏi bằng Gemini AI
+        </button>
+
+        <div id="admin-ai-preview" class="space-y-2"></div>
+      </div>
+      <div class="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex justify-end gap-2">
+        <button type="button" onclick="uqCloseModal('modal-admin-ai')" class="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold">Đóng</button>
+        <button id="admin-ai-save-btn" type="button" onclick="uqAdminSaveAI()" disabled class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-bold">
+          Lưu câu đã chọn
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Confirm Dialog -->
+  <div id="modal-confirm" class="modal fixed inset-0 z-[70] hidden items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm">
+    <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-sm shadow-2xl p-5 animate-fade-up space-y-4">
+      <div class="space-y-1">
+        <h3 id="confirm-title" class="font-extrabold text-base">Xác nhận</h3>
+        <p id="confirm-message" class="text-xs text-slate-500 dark:text-slate-400"></p>
+      </div>
+      <div class="flex justify-end gap-2">
+        <button type="button" onclick="uqConfirmResolve(false)" class="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold">Hủy</button>
+        <button type="button" onclick="uqConfirmResolve(true)" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold">Đồng ý</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

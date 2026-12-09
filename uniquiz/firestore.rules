@@ -1,0 +1,43 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && request.auth.token.email != null
+        && request.auth.token.email.lower() in [
+          'tuananh26092008z@gmail.com'
+        ];
+    }
+
+    // ==================== WEB 1: UNILIFE (GIỮ NGUYÊN HOẠT ĐỘNG) ====================
+    match /unilife_users/{userId} {
+      allow read, write: if isSignedIn() && request.auth.uid == userId;
+    }
+
+    // ==================== WEB 2: UNIQUIZ (PHÂN QUYỀN ADMIN / NGƯỜI THAM GIA) ====================
+    // Môn học, chương & tài liệu giáo trình:
+    // - Người tham gia đã đăng nhập chỉ được đọc các môn đã công khai (published == true)
+    // - Chỉ Admin mới được đọc bản nháp và Tạo / Sửa / Xóa
+    match /uniquiz_subjects/{subjectId} {
+      allow read: if isSignedIn() && (resource.data.published == true || isAdmin());
+      allow create, update, delete: if isAdmin();
+    }
+
+    // Ngân hàng câu hỏi trắc nghiệm:
+    // - Người tham gia đã đăng nhập chỉ được đọc để luyện tập
+    // - Chỉ Admin mới được Tạo / Sửa / Xóa
+    match /uniquiz_questions/{questionId} {
+      allow read: if isSignedIn();
+      allow create, update, delete: if isAdmin();
+    }
+
+    // Tiến độ luyện tập, điểm thi thử & câu hay sai của riêng từng người dùng:
+    match /uniquiz_progress/{userId} {
+      allow read, write: if isSignedIn() && request.auth.uid == userId;
+    }
+  }
+}
