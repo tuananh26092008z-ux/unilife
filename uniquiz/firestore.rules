@@ -39,5 +39,13 @@ service cloud.firestore {
     match /uniquiz_progress/{userId} {
       allow read, write: if isSignedIn() && request.auth.uid == userId;
     }
+
+    // Báo lỗi câu hỏi từ người tham gia:
+    // - Bất kỳ ai đã đăng nhập đều có thể gửi báo lỗi gắn với uid của mình
+    // - Chỉ Admin được đọc, đánh dấu đã xử lý hoặc xóa
+    match /uniquiz_reports/{reportId} {
+      allow create: if isSignedIn() && request.resource.data.reporterUid == request.auth.uid;
+      allow read, update, delete: if isAdmin();
+    }
   }
 }

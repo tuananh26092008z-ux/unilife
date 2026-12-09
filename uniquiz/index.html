@@ -5,6 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>UniQuiz — Luyện tập Trắc nghiệm Phenikaa</title>
   <meta name="description" content="Hệ thống luyện tập trắc nghiệm theo giáo trình Đại học Phenikaa: Luyện tập, Thi thử, Trị câu sai, Flashcard và Admin Studio." />
+  <meta name="theme-color" content="#4f46e5" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="UniQuiz" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" href="./icon.svg" />
 
   <!-- Google Fonts: Inter -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -127,6 +134,7 @@
             <button id="nav-admin-btn" data-uq-nav="admin" onclick="uqSwitchView('admin')" class="hidden px-3 py-1.5 rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5">
               <i data-lucide="shield-check" class="w-3.5 h-3.5"></i>
               <span>Admin Studio</span>
+              <span id="admin-reports-badge" class="hidden px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-500 text-white leading-none">0</span>
             </button>
             <button id="nav-admin-guide-btn" data-uq-nav="admin-guide" onclick="uqSwitchView('admin-guide')" class="hidden px-3 py-1.5 rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5">
               <i data-lucide="book-marked" class="w-3.5 h-3.5"></i>
@@ -145,6 +153,11 @@
             <span id="user-badge-name" class="text-xs font-bold max-w-[140px] truncate">...</span>
             <span id="user-badge-role">...</span>
           </div>
+
+          <button id="btn-install-pwa" onclick="uqInstallPWA()" title="Cài đặt UniQuiz như ứng dụng" class="hidden px-3 py-1.5 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-600 dark:text-indigo-400 text-xs font-bold flex items-center gap-1.5">
+            <i data-lucide="smartphone" class="w-3.5 h-3.5"></i>
+            <span class="hidden sm:inline">Cài App</span>
+          </button>
 
           <button onclick="uqToggleTheme()" title="Đổi giao diện Sáng/Tối" class="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700">
             <i data-lucide="sun-moon" class="w-4 h-4"></i>
@@ -481,6 +494,41 @@ Ví dụ 2: Có bảng ĐÁP ÁN ở cuối file: 1A 2B 3C 4D" class="w-full px-
         </button>
       </div>
     </div>
+  </div>
+
+  <!-- Modal: Report Question Error -->
+  <div id="modal-report-question" class="modal fixed inset-0 z-[60] hidden items-center justify-center p-4 bg-slate-950/65 backdrop-blur-sm">
+    <form onsubmit="uqSubmitReport(event)" class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden animate-fade-up">
+      <div class="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <h3 class="font-extrabold text-base flex items-center gap-2">
+          <i data-lucide="flag-triangle-right" class="w-4 h-4 text-rose-500"></i>
+          <span>Báo lỗi câu hỏi cho Admin</span>
+        </h3>
+        <button type="button" onclick="uqCloseModal('modal-report-question')" class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="p-5 space-y-3.5">
+        <input id="report-q-id" type="hidden" />
+        <div id="report-q-preview" class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 text-xs font-semibold text-slate-600 dark:text-slate-300 line-clamp-3"></div>
+        <div>
+          <label class="block text-xs font-bold mb-1">Loại lỗi *</label>
+          <select id="report-reason" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs">
+            <option value="Sai đáp án đúng">Sai đáp án đúng</option>
+            <option value="Đề bài sai / thiếu thông tin">Đề bài sai / thiếu thông tin</option>
+            <option value="Lỗi chính tả / hiển thị công thức">Lỗi chính tả / hiển thị công thức</option>
+            <option value="Trùng câu hỏi">Trùng câu hỏi</option>
+            <option value="Khác">Lý do khác</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-bold mb-1">Ghi chú thêm (tùy chọn)</label>
+          <textarea id="report-detail" rows="3" placeholder="Ví dụ: Đáp án đúng theo giáo trình trang 45 phải là C..." class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs"></textarea>
+        </div>
+      </div>
+      <div class="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex justify-end gap-2">
+        <button type="button" onclick="uqCloseModal('modal-report-question')" class="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold">Hủy</button>
+        <button type="submit" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold">Gửi báo lỗi</button>
+      </div>
+    </form>
   </div>
 
   <!-- Modal: Confirm Dialog -->

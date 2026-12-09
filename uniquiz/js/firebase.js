@@ -263,3 +263,84 @@ export async function deleteQuestionDoc(questionId) {
   if (!fbDb || !fbModules || !questionId) return;
   await fbModules.deleteDoc(fbModules.doc(fbDb, 'uniquiz_questions', questionId));
 }
+
+export async function deleteQuestionsBatch(questionIds = []) {
+  if (!fbDb || !fbModules || questionIds.length === 0) return;
+  for (let i = 0; i < questionIds.length; i += 400) {
+    const batch = fbModules.writeBatch(fbDb);
+    const slice = questionIds.slice(i, i + 400);
+    slice.forEach(id => {
+      batch.delete(fbModules.doc(fbDb, 'uniquiz_questions', id));
+    });
+    await batch.commit();
+  }
+}
+
+export async function updateQuestionsBatch(questionIds = [], patch = {}) {
+  if (!fbDb || !fbModules || questionIds.length === 0) return;
+  const now = Date.now();
+  const safePatch = { ...patch, updatedAt: now };
+  for (let i = 0; i < questionIds.length; i += 400) {
+    const batch = fbModules.writeBatch(fbDb);
+    const slice = questionIds.slice(i, i + 400);
+    slice.forEach(id => {
+      batch.set(fbModules.doc(fbDb, 'uniquiz_questions', id), safePatch, { merge: true });
+    });
+    await batch.commit();
+  }
+}
+
+/* ==================== QUESTION ERROR REPORTS ==================== */
+
+export async function createQuestionReport(report) {
+  if (!fbDb || !fbModules) throw new Error('Firestore chưa sẵn sàng.');
+  const id = report.id || generateId('rep');
+  const now = Date.now();
+  const payload = {
+    questionId: String(report.questionId || ''),
+    subjectId: String(report.subjectId || ''),
+    subjectName: String(report.subjectName || ''),
+    questionPrompt: String(report.questionPrompt || '').slice(0, 240),
+    reason: String(report.reason || 'Khác'),
+    detail: String(report.detail || '').trim(),
+    reporterUid: String(report.reporterUid || ''),
+    reporterEmail: String(report.reporterEmail || ''),
+    reporterName: String(report.reporterName || ''),
+    status: 'open',
+    createdAt: now,
+    resolvedAt: 0
+  };
+  await fbModules.setDoc(fbModules.doc(fbDb, 'uniquiz_reports', id), payload);
+  return { id, ...payload };
+}
+
+export async function fetchQuestionReports() {
+  if (!fbDb || !fbModules) return [];
+  const snap = await fbModules.getDocs(fbModules.collection(fbDb, 'uniquiz_reports'));
+  const items = snap.docs.map(d => ({
+    id: d.id,
+    ...d.data()
+  }));
+  items.sort((a, b) => {
+    const aOpen = a.status !== 'resolved' ? 0 : 1;
+    const bOpen = b.status !== 'resolved' ? 0 : 1;
+    if (aOpen !== bOpen) return aOpen - bOpen;
+    return (b.createdAt || 0) - (a.createdAt || 0);
+  });
+  return items;
+}
+
+export async function updateQuestionReportStatus(reportId, status) {
+  if (!fbDb || !fbModules || !reportId) return;
+  const resolvedAt = status === 'resolved' ? Date.now() : 0;
+  await fbModules.setDoc(
+    fbModules.doc(fbDb, 'uniquiz_reports', reportId),
+    { status, resolvedAt },
+    { merge: true }
+  );
+}
+
+export async function deleteQuestionReport(reportId) {
+  if (!fbDb || !fbModules || !reportId) return;
+  await fbModules.deleteDoc(fbModules.doc(fbDb, 'uniquiz_reports', reportId));
+}

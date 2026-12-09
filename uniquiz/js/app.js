@@ -8,7 +8,9 @@ import {
   logoutFirebase,
   fetchSubjects,
   fetchQuestions,
-  fetchUserProgress
+  fetchUserProgress,
+  createQuestionReport,
+  fetchQuestionReports
 } from './firebase.js';
 import {
   initQuizEngine,
@@ -65,12 +67,25 @@ import {
   exportAdminJSON,
   importAdminJSON,
   renderAdminGuide,
-  copyAdminGuideSnippet
+  copyAdminGuideSnippet,
+  updateAdminReportsBadge,
+  clearSelectedAdminQuestions,
+  toggleSelectAdminQuestion,
+  toggleSelectAllAdminQuestions,
+  bulkMoveSelectedQuestions,
+  bulkChangeSelectedDifficulty,
+  bulkDeleteSelectedQuestions,
+  setAdminTopTab,
+  setAdminReportFilter,
+  openQuestionFromReport,
+  toggleAdminReportStatus,
+  deleteAdminReportItem
 } from './admin-ui.js';
 
 let authMode = 'login'; // 'login' | 'register'
 let confirmCallback = null;
 let loadedUid = null;
+let deferredInstallPrompt = null;
 
 /* ==================== TOAST & MODALS ==================== */
 
@@ -231,12 +246,19 @@ async function loadCloudData(showNotify = false) {
     state.progress = progress;
 
     if (state.isAdmin) {
-      state.questions = await fetchQuestions(null);
+      const [allQs, reports] = await Promise.all([
+        fetchQuestions(null),
+        fetchQuestionReports().catch(() => [])
+      ]);
+      state.questions = allQs;
+      state.reports = reports;
     } else {
       // Người tham gia chỉ tải câu hỏi thuộc các môn đã công khai
       const perSubjectLists = await Promise.all(subjects.map(s => fetchQuestions(s.id)));
       state.questions = perSubjectLists.flat();
+      state.reports = [];
     }
+    updateAdminReportsBadge();
 
     if (showNotify) showToast('Đã tải dữ liệu mới nhất từ Cloud!');
     renderCurrentView();
@@ -425,6 +447,60 @@ function startExamFromModal(e) {
   if (ok) switchView('quiz');
 }
 
+function openReportModal(questionId) {
+  const q = state.questions.find(item => item.id === questionId);
+  if (!q) return;
+  document.getElementById('report-q-id').value = q.id;
+  document.getElementById('report-q-preview').textContent = q.prompt;
+  document.getElementById('report-reason').value = 'Sai đáp án đúng';
+  document.getElementById('report-detail').value = '';
+  openModal('modal-report-question');
+}
+
+async function submitQuestionReport(e) {
+  e.preventDefault();
+  if (!state.user) return;
+  const questionId = document.getElementById('report-q-id').value;
+  const q = state.questions.find(item => item.id === questionId);
+  if (!q) return;
+  const sub = getSubjectById(q.subjectId);
+  const reason = document.getElementById('report-reason').value;
+  const detail = document.getElementById('report-detail').value.trim();
+
+  try {
+    const saved = await createQuestionReport({
+      questionId: q.id,
+      subjectId: q.subjectId,
+      subjectName: sub?.name || '',
+      questionPrompt: q.prompt,
+      reason,
+      detail,
+      reporterUid: state.user.uid,
+      reporterEmail: state.user.email || '',
+      reporterName: state.user.displayName || ''
+    });
+    if (state.isAdmin) {
+      state.reports.unshift(saved);
+      updateAdminReportsBadge();
+    }
+    closeModal('modal-report-question');
+    showToast('Đã gửi báo lỗi cho Admin! Cảm ơn bạn đã đóng góp.');
+  } catch (err) {
+    showToast('Không thể gửi báo lỗi: ' + err.message, 'error');
+  }
+}
+
+async function installPWA() {
+  if (!deferredInstallPrompt) return;
+  deferredInstallPrompt.prompt();
+  const choice = await deferredInstallPrompt.userChoice.catch(() => null);
+  deferredInstallPrompt = null;
+  document.getElementById('btn-install-pwa')?.classList.add('hidden');
+  if (choice && choice.outcome === 'accepted') {
+    showToast('Đã cài đặt UniQuiz lên thiết bị!');
+  }
+}
+
 /* ==================== GLOBAL BINDINGS ==================== */
 
 Object.assign(window, {
@@ -483,11 +559,11 @@ Object.assign(window, {
   uqAdminSelectSubject: subjectId => {
     state.adminSelectedSubjectId = subjectId;
     state.adminQuestionFilter.chapterId = 'all';
-    renderAdminStudio();
+    clearSelectedAdminQuestions();
   },
   uqAdminSetSubTab: tab => {
     state.adminSubTab = tab;
-    renderAdminStudio();
+    clearSelectedAdminQuestions();
   },
   uqAdminSetQuestionSearch: val => {
     state.adminQuestionFilter.search = val;
@@ -531,12 +607,42 @@ Object.assign(window, {
   uqAdminSaveAI: saveAdminAIQuestions,
   uqAdminExportJSON: exportAdminJSON,
   uqAdminImportJSON: importAdminJSON,
-  uqAdminCopyGuideSnippet: copyAdminGuideSnippet
+  uqAdminCopyGuideSnippet: copyAdminGuideSnippet,
+  uqAdminToggleSelectQuestion: toggleSelectAdminQuestion,
+  uqAdminToggleSelectAll: toggleSelectAllAdminQuestions,
+  uqAdminClearSelection: clearSelectedAdminQuestions,
+  uqAdminBulkMoveChapter: bulkMoveSelectedQuestions,
+  uqAdminBulkSetDifficulty: bulkChangeSelectedDifficulty,
+  uqAdminBulkDelete: bulkDeleteSelectedQuestions,
+  uqAdminSetTopTab: setAdminTopTab,
+  uqAdminSetReportFilter: setAdminReportFilter,
+  uqAdminOpenQuestionFromReport: openQuestionFromReport,
+  uqAdminToggleReportStatus: toggleAdminReportStatus,
+  uqAdminDeleteReport: deleteAdminReportItem,
+  uqOpenReportModal: openReportModal,
+  uqSubmitReport: submitQuestionReport,
+  uqInstallPWA: installPWA
 });
 
 /* ==================== BOOTSTRAP ==================== */
 
+window.addEventListener('beforeinstallprompt', e => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+  document.getElementById('btn-install-pwa')?.classList.remove('hidden');
+});
+
+window.addEventListener('appinstalled', () => {
+  deferredInstallPrompt = null;
+  document.getElementById('btn-install-pwa')?.classList.add('hidden');
+});
+
 window.addEventListener('DOMContentLoaded', async () => {
+  if ('serviceWorker' in navigator && (window.location.protocol === 'https:' || window.location.protocol === 'http:')) {
+    navigator.serviceWorker.register('./sw.js').catch(err => {
+      console.warn('SW registration skipped:', err);
+    });
+  }
   applyTheme();
   setAuthMode('login');
 
@@ -585,7 +691,9 @@ window.addEventListener('DOMContentLoaded', async () => {
         loadedUid = null;
         state.subjects = [];
         state.questions = [];
+        state.reports = [];
         state.progress = { questionStats: {}, examHistory: [] };
+        updateAdminReportsBadge();
       }
       if (window.lucide) window.lucide.createIcons();
     });

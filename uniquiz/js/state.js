@@ -4,16 +4,19 @@ export const state = {
   user: null,
   isAdmin: false,
   theme: loadInitialTheme(),
-  view: 'dashboard', // 'dashboard' | 'subject' | 'quiz' | 'history' | 'admin'
+  view: 'dashboard', // 'dashboard' | 'subject' | 'quiz' | 'history' | 'admin' | 'admin-guide'
   subjectSubTab: 'chapters', // 'chapters' | 'materials'
   subjects: [],
   questions: [],
+  reports: [],
   progress: {
     questionStats: {},
     examHistory: []
   },
   activeSubjectId: null,
   activeQuiz: null,
+  adminTopTab: 'subjects', // 'subjects' | 'reports'
+  adminReportFilter: 'open', // 'open' | 'all'
   adminSelectedSubjectId: null,
   adminSubTab: 'questions', // 'questions' | 'chapters' | 'materials'
   adminQuestionFilter: {
