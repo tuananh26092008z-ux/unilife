@@ -63,7 +63,9 @@ import {
   runAdminAIGenerate,
   saveAdminAIQuestions,
   exportAdminJSON,
-  importAdminJSON
+  importAdminJSON,
+  renderAdminGuide,
+  copyAdminGuideSnippet
 } from './admin-ui.js';
 
 let authMode = 'login'; // 'login' | 'register'
@@ -144,8 +146,8 @@ function toggleTheme() {
 /* ==================== VIEW ROUTING ==================== */
 
 function switchView(view) {
-  if (view === 'admin' && !state.isAdmin) {
-    showToast('Bạn không có quyền truy cập Admin Studio.', 'error');
+  if ((view === 'admin' || view === 'admin-guide') && !state.isAdmin) {
+    showToast('Bạn không có quyền truy cập khu vực Admin.', 'error');
     view = 'dashboard';
   }
   if (state.view === 'quiz' && view !== 'quiz') {
@@ -154,7 +156,7 @@ function switchView(view) {
   }
   state.view = view;
 
-  const views = ['dashboard', 'subject', 'quiz', 'history', 'admin'];
+  const views = ['dashboard', 'subject', 'quiz', 'history', 'admin', 'admin-guide'];
   views.forEach(v => {
     const el = document.getElementById(`view-${v}`);
     if (el) el.classList.toggle('hidden', v !== view);
@@ -177,12 +179,14 @@ function renderCurrentView() {
   else if (state.view === 'subject') renderSubjectDetail();
   else if (state.view === 'history') renderHistory();
   else if (state.view === 'admin') renderAdminStudio();
+  else if (state.view === 'admin-guide') renderAdminGuide();
 }
 
 function updateShellVisibility() {
   const authView = document.getElementById('view-auth');
   const appShell = document.getElementById('app-shell');
   const adminNavBtn = document.getElementById('nav-admin-btn');
+  const adminGuideBtn = document.getElementById('nav-admin-guide-btn');
 
   if (!state.user) {
     authView.classList.remove('hidden');
@@ -195,6 +199,9 @@ function updateShellVisibility() {
 
   if (adminNavBtn) {
     adminNavBtn.classList.toggle('hidden', !state.isAdmin);
+  }
+  if (adminGuideBtn) {
+    adminGuideBtn.classList.toggle('hidden', !state.isAdmin);
   }
 
   const nameEl = document.getElementById('user-badge-name');
@@ -523,7 +530,8 @@ Object.assign(window, {
   uqAdminRunAI: runAdminAIGenerate,
   uqAdminSaveAI: saveAdminAIQuestions,
   uqAdminExportJSON: exportAdminJSON,
-  uqAdminImportJSON: importAdminJSON
+  uqAdminImportJSON: importAdminJSON,
+  uqAdminCopyGuideSnippet: copyAdminGuideSnippet
 });
 
 /* ==================== BOOTSTRAP ==================== */

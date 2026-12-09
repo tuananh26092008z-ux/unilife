@@ -1094,3 +1094,284 @@ export function importAdminJSON(e) {
   reader.readAsText(file);
   e.target.value = '';
 }
+
+/* ==================== ADMIN GUIDE TAB (ONLY ADMIN) ==================== */
+
+const GUIDE_SNIPPETS = {
+  inline_answer: [
+    'Câu 1: Cơ quan quyền lực nhà nước cao nhất của nước CHXHCN Việt Nam là?',
+    'A. Chính phủ',
+    'B. Quốc hội',
+    'C. Tòa án nhân dân tối cao',
+    'D. Chủ tịch nước',
+    'Đáp án: B',
+    'Giải thích: Theo Hiến pháp 2013, Quốc hội là cơ quan quyền lực nhà nước cao nhất.'
+  ].join('\n'),
+
+  star_answer: [
+    'Câu 1: Giao thức nào hoạt động ở tầng Vận chuyển?',
+    'A. HTTP   *B. TCP   C. IP   D. ARP',
+    '',
+    'Câu 2: Chọn các kiểu số nguyên trong ngôn ngữ C (nhiều đáp án):',
+    '*A. int',
+    'B. float',
+    '*C. long',
+    'D. double'
+  ].join('\n'),
+
+  trailing_key: [
+    'Câu 1: Độ phức tạp tìm kiếm nhị phân trên mảng đã sắp xếp là?',
+    'A. O(n)',
+    'B. O(log n)',
+    'C. O(n^2)',
+    'D. O(1)',
+    '',
+    'Câu 2: Ngôn ngữ nào dùng để tạo kiểu dáng cho trang web?',
+    'A. HTML',
+    'B. SQL',
+    'C. Python',
+    'D. CSS',
+    '',
+    'ĐÁP ÁN:',
+    '1B 2D'
+  ].join('\n'),
+
+  code_math: [
+    'Câu 1: Kết quả của đoạn code C sau là gì?',
+    '```c',
+    'int a = 5, b = 2;',
+    'printf("%d", a / b);',
+    '```',
+    'A. 2.5',
+    '*B. 2',
+    'C. 3',
+    'D. Lỗi biên dịch',
+    '',
+    'Câu 2: Đạo hàm của hàm số $f(x) = x^3 + 2x$ là:',
+    '*A. $3x^2 + 2$',
+    'B. $3x^2$',
+    'C. $x^2 + 2$',
+    'D. $3x + 2$'
+  ].join('\n')
+};
+
+export async function copyAdminGuideSnippet(key) {
+  const text = GUIDE_SNIPPETS[key];
+  if (!text) return;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    adminHooks.onToast('Đã copy mẫu cấu trúc vào clipboard!');
+  } catch (err) {
+    adminHooks.onToast('Không thể tự động copy: ' + err.message, 'warning');
+  }
+}
+
+export function renderAdminGuide() {
+  const container = document.getElementById('view-admin-guide');
+  if (!container) return;
+
+  if (!state.isAdmin) {
+    container.innerHTML = `
+      <div class="max-w-lg mx-auto rounded-2xl bg-white dark:bg-slate-900 border border-rose-500/30 p-8 text-center space-y-3">
+        <div class="w-12 h-12 mx-auto rounded-2xl bg-rose-500/15 text-rose-500 flex items-center justify-center">
+          <i data-lucide="shield-alert" class="w-6 h-6"></i>
+        </div>
+        <h2 class="text-lg font-extrabold">Chỉ dành cho Admin</h2>
+        <p class="text-xs text-slate-500 dark:text-slate-400">Tab hướng dẫn vận hành và cấu trúc file chỉ hiển thị với tài khoản quản trị viên.</p>
+      </div>
+    `;
+    if (window.lucide) window.lucide.createIcons();
+    return;
+  }
+
+  container.innerHTML = `
+    <div class="space-y-6 animate-fade-up max-w-5xl mx-auto">
+      <!-- Header -->
+      <div class="rounded-2xl bg-gradient-to-br from-indigo-600 via-violet-600 to-purple-700 text-white p-6 flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-lg">
+        <div class="space-y-1">
+          <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/15 text-[11px] font-bold">
+            <i data-lucide="book-marked" class="w-3.5 h-3.5"></i>
+            <span>SỔ TAY ADMIN (CHỈ MÌNH BẠN THẤY)</span>
+          </div>
+          <h2 class="text-2xl font-extrabold tracking-tight">Hướng dẫn Vận hành &amp; Cấu trúc File Đề</h2>
+          <p class="text-xs sm:text-sm text-indigo-100">Tra cứu nhanh quy chuẩn Word, TXT, PDF, Excel khi đi sưu tầm đề thi để up lên web ăn ngay 100%.</p>
+        </div>
+        <div class="flex flex-wrap gap-2 shrink-0">
+          <button onclick="uqAdminDownloadTemplate('csv')" class="px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold flex items-center gap-1.5">
+            <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
+            <span>Tải mẫu Excel/CSV</span>
+          </button>
+          <button onclick="uqAdminDownloadTemplate('txt')" class="px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold flex items-center gap-1.5">
+            <i data-lucide="file-text" class="w-4 h-4"></i>
+            <span>Tải mẫu TXT</span>
+          </button>
+          <button onclick="uqSwitchView('admin')" class="px-3.5 py-2 rounded-xl bg-white text-indigo-700 hover:bg-indigo-50 text-xs font-extrabold flex items-center gap-1.5">
+            <i data-lucide="shield-check" class="w-4 h-4"></i>
+            <span>Mở Admin Studio</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Quy trình vận hành 3 bước -->
+      <div class="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4">
+        <h3 class="text-base font-extrabold flex items-center gap-2">
+          <i data-lucide="workflow" class="w-4 h-4 text-indigo-500"></i>
+          <span>1. Quy trình vận hành chuẩn cho mỗi môn học</span>
+        </h3>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+          <div class="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/70 space-y-1.5">
+            <span class="inline-block px-2 py-0.5 rounded-md bg-indigo-500/15 text-indigo-500 font-extrabold">Bước 1 · Tạo môn (Nháp)</span>
+            <p class="font-bold text-sm">Tạo môn học &amp; chia Chương</p>
+            <p class="text-slate-500 dark:text-slate-400">Vào <strong>Admin Studio → Tạo môn học</strong>. Khi đang soạn chưa xong, giữ trạng thái <strong>Nháp</strong> để bạn bè chưa thấy.</p>
+          </div>
+          <div class="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/70 space-y-1.5">
+            <span class="inline-block px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-500 font-extrabold">Bước 2 · Nạp câu hỏi &amp; Tài liệu</span>
+            <p class="font-bold text-sm">Up File / Dán đề / Gemini AI</p>
+            <p class="text-slate-500 dark:text-slate-400">Kéo thả file <code>.docx / .pdf / .xlsx / .txt</code> vào mục <strong>Up File / Dán đề</strong>, kiểm tra khung xem trước rồi bấm Lưu lên Cloud.</p>
+          </div>
+          <div class="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/70 space-y-1.5">
+            <span class="inline-block px-2 py-0.5 rounded-md bg-violet-500/15 text-violet-500 font-extrabold">Bước 3 · Bật Công khai</span>
+            <p class="font-bold text-sm">Cho người tham gia luyện tập</p>
+            <p class="text-slate-500 dark:text-slate-400">Bấm nút <strong>Đang Nháp (Bấm để Công khai)</strong>. Bạn bè đăng nhập vào sẽ chỉ được xem &amp; làm bài, không thể sửa/xóa.</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Cấu trúc file Word / Text / PDF -->
+      <div class="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4">
+        <div class="space-y-1">
+          <h3 class="text-base font-extrabold flex items-center gap-2">
+            <i data-lucide="file-text" class="w-4 h-4 text-emerald-500"></i>
+            <span>2. Cấu trúc chuẩn trong file Word (.docx), Text (.txt) hoặc PDF</span>
+          </h3>
+          <p class="text-xs text-slate-500 dark:text-slate-400">
+            Mỗi câu bắt đầu bằng <code>Câu 1:</code> (hoặc <code>Câu 1.</code>, <code>1.</code>, <code>1)</code>). Các lựa chọn bắt đầu bằng <code>A. </code>, <code>B. </code>, <code>C. </code>, <code>D. </code> (nhớ có <strong>1 dấu cách</strong> sau dấu chấm/ngoặc). Chọn 1 trong 4 cách đánh dấu đáp án dưới đây:
+          </p>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <!-- Cách 1 -->
+          <div class="rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-2.5 bg-slate-50/60 dark:bg-slate-950/40">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-extrabold text-indigo-500">Cách 1 · Ghi dòng "Đáp án:" dưới mỗi câu</span>
+              <button onclick="uqAdminCopyGuideSnippet('inline_answer')" class="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-bold hover:border-indigo-500">Copy mẫu</button>
+            </div>
+            <pre class="p-3 rounded-lg bg-slate-900 text-slate-100 text-[11px] leading-relaxed overflow-x-auto font-mono">${escapeHTML(GUIDE_SNIPPETS.inline_answer)}</pre>
+            <p class="text-[11px] text-slate-500">Nhiều đáp án đúng thì ghi <code>Đáp án: A, C</code>. Dòng <code>Giải thích:</code> có hoặc không đều được.</p>
+          </div>
+
+          <!-- Cách 2 -->
+          <div class="rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-2.5 bg-slate-50/60 dark:bg-slate-950/40">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-extrabold text-emerald-500">Cách 2 · Gắn dấu sao * &amp; Đáp án chung 1 dòng</span>
+              <button onclick="uqAdminCopyGuideSnippet('star_answer')" class="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-bold hover:border-indigo-500">Copy mẫu</button>
+            </div>
+            <pre class="p-3 rounded-lg bg-slate-900 text-slate-100 text-[11px] leading-relaxed overflow-x-auto font-mono">${escapeHTML(GUIDE_SNIPPETS.star_answer)}</pre>
+            <p class="text-[11px] text-slate-500">Gõ nhanh khi soạn tay: chỉ cần đặt dấu <code>*</code> ngay trước chữ cái đúng (<code>*B.</code> hoặc <code>*A.</code>, <code>*C.</code>).</p>
+          </div>
+
+          <!-- Cách 3 -->
+          <div class="rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-2.5 bg-slate-50/60 dark:bg-slate-950/40">
+            <span class="block text-xs font-extrabold text-sky-500">Cách 3 · File Word (.docx) bôi đậm hoặc gạch chân sẵn</span>
+            <div class="p-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs space-y-1">
+              <p class="font-semibold">Câu 1: Thủ đô của Việt Nam là?</p>
+              <p>A. Đà Nẵng</p>
+              <p class="font-extrabold underline text-emerald-600 dark:text-emerald-400">B. Hà Nội  ← (bôi đậm / gạch chân trong Word)</p>
+              <p>C. Hải Phòng</p>
+              <p>D. Cần Thơ</p>
+            </div>
+            <p class="text-[11px] text-slate-500">Khi kéo thả file <code>.docx</code>, hệ thống tự nhận các dòng bôi đậm/gạch chân làm đáp án đúng. <em>Lưu ý: không bôi đậm cả 4 đáp án cùng lúc.</em></p>
+          </div>
+
+          <!-- Cách 4 -->
+          <div class="rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-2.5 bg-slate-50/60 dark:bg-slate-950/40">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-extrabold text-violet-500">Cách 4 · Bảng "ĐÁP ÁN:" ở cuối file</span>
+              <button onclick="uqAdminCopyGuideSnippet('trailing_key')" class="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-bold hover:border-indigo-500">Copy mẫu</button>
+            </div>
+            <pre class="p-3 rounded-lg bg-slate-900 text-slate-100 text-[11px] leading-relaxed overflow-x-auto font-mono">${escapeHTML(GUIDE_SNIPPETS.trailing_key)}</pre>
+            <p class="text-[11px] text-slate-500">Hỗ trợ cả kiểu <code>1B 2D</code>, <code>1. B  2. D</code> hoặc <code>Câu 1: B, Câu 2: D</code>.</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Cấu trúc Excel / CSV & Code / Toán -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div class="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-3">
+          <h3 class="text-base font-extrabold flex items-center gap-2">
+            <i data-lucide="table" class="w-4 h-4 text-emerald-500"></i>
+            <span>3. Cấu trúc bảng Excel (.xlsx / .csv)</span>
+          </h3>
+          <p class="text-xs text-slate-500 dark:text-slate-400">Dòng 1 là tên cột (không phân biệt hoa/thường), các dòng dưới là từng câu hỏi:</p>
+          <div class="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+            <table class="w-full text-[11px] text-left">
+              <thead class="bg-slate-100 dark:bg-slate-800 font-extrabold">
+                <tr>
+                  <th class="p-2">Câu hỏi</th>
+                  <th class="p-2">A</th>
+                  <th class="p-2">B</th>
+                  <th class="p-2">C</th>
+                  <th class="p-2">D</th>
+                  <th class="p-2">Đáp án</th>
+                  <th class="p-2">Giải thích</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-200 dark:divide-slate-800">
+                <tr>
+                  <td class="p-2">Hàm in trong C?</td>
+                  <td class="p-2">scanf</td>
+                  <td class="p-2">printf</td>
+                  <td class="p-2">gets</td>
+                  <td class="p-2">strlen</td>
+                  <td class="p-2 font-bold text-emerald-500">B</td>
+                  <td class="p-2">Thư viện stdio.h</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="text-[11px] text-slate-500">Cột <code>Đáp án</code> có thể ghi chữ cái (<code>B</code>, <code>A, C</code>) hoặc ghi nguyên nội dung khớp với cột đáp án đúng. Có thể thêm cột <code>E</code>, <code>F</code> và <code>Độ khó</code> (Dễ/Trung bình/Khó).</p>
+        </div>
+
+        <div class="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <h3 class="text-base font-extrabold flex items-center gap-2">
+              <i data-lucide="code-2" class="w-4 h-4 text-amber-500"></i>
+              <span>4. Chèn Code &amp; Công thức Toán (CNTT)</span>
+            </h3>
+            <button onclick="uqAdminCopyGuideSnippet('code_math')" class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-[11px] font-bold hover:text-indigo-500">Copy mẫu</button>
+          </div>
+          <pre class="p-3 rounded-lg bg-slate-900 text-slate-100 text-[11px] leading-relaxed overflow-x-auto font-mono">${escapeHTML(GUIDE_SNIPPETS.code_math)}</pre>
+          <p class="text-[11px] text-slate-500">Bọc code trong <code>\`\`\`c ... \`\`\`</code> (hoặc python, java, sql) và bọc công thức Toán trong <code>$...$</code> hoặc <code>$$...$$</code>.</p>
+        </div>
+      </div>
+
+      <!-- Checklist lưu ý khi đi sưu tầm đề -->
+      <div class="rounded-2xl bg-amber-500/10 border border-amber-500/30 p-5 space-y-2.5">
+        <h3 class="text-sm font-extrabold text-amber-700 dark:text-amber-300 flex items-center gap-2">
+          <i data-lucide="lightbulb" class="w-4 h-4"></i>
+          <span>5. Mẹo xử lý nhanh khi copy đề từ trên mạng</span>
+        </h3>
+        <ul class="text-xs text-slate-700 dark:text-slate-300 space-y-1.5 list-disc pl-5">
+          <li><strong>File Word cũ đuôi <code>.doc</code>:</strong> Mở bằng Word rồi bấm <em>Save As → <code>.docx</code></em> trước khi kéo thả vào web.</li>
+          <li><strong>Luôn có dấu cách sau chữ cái đáp án:</strong> Viết <code>A. Nội dung</code> hoặc <code>A) Nội dung</code> (nếu bị dính chữ kiểu <code>A.Nội dung</code> thì sửa thêm 1 dấu cách).</li>
+          <li><strong>Không lo thiếu đáp án:</strong> Câu nào file gốc chưa đánh dấu đáp án sẽ tự hiện <strong>viền vàng</strong> ở khung xem trước — bạn chỉ cần bấm thẳng vào nút <code>A / B / C / D</code> để chọn lại trong 1 giây (giữ <code>Shift</code> để chọn nhiều đáp án).</li>
+          <li><strong>Chống trùng câu hỏi:</strong> Hệ thống tự đánh dấu các câu đã có trong môn học và mặc định bỏ chọn để không bị lặp câu.</li>
+          <li><strong>File giáo trình dài chưa có câu hỏi trắc nghiệm:</strong> Dùng nút <strong>AI tạo từ giáo trình</strong> trong Admin Studio, dán 1 đoạn bài giảng vào để Gemini AI tự tạo bộ câu hỏi kèm giải thích.</li>
+        </ul>
+      </div>
+    </div>
+  `;
+
+  if (window.lucide) window.lucide.createIcons();
+}
