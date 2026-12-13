@@ -1,13 +1,15 @@
 /**
  * Bộ phân tích & nhập câu hỏi trắc nghiệm đa định dạng cho UniQuiz:
  * - Văn bản / Dán hàng loạt (hỗ trợ đáp án trên 1 dòng, bảng đáp án cuối file, *đánh dấu)
+ * - Tự động lọc chỉ lấy câu Trắc nghiệm & bỏ qua phần Tự luận / số trang / chú thích hình
  * - Word (.docx) tự nhận diện đáp án in đậm / gạch chân
  * - Excel / CSV (.xlsx, .xls, .csv)
- * - PDF (.pdf)
+ * - PDF (.pdf) gom dòng thông minh (giữ chỉ số trên/dưới & tách các cột đáp án a/b/c/d)
  * - Sinh câu hỏi từ giáo trình bằng Google Gemini AI
  */
 
 const LETTER_TO_INDEX = { A: 0, B: 1, C: 2, D: 3, E: 4, F: 5 };
+const QUESTION_HEADER_REGEX = /^(?:(?:Câu(?:\s+hỏi)?|Bài|Question|Q)\s*\d+(?:\s*[:.)\-]|\s*$)|\d+\s*[.)]\s+\S)/i;
 
 function normalizeDifficulty(val) {
   const s = String(val || '').trim().toLowerCase();
@@ -36,6 +38,49 @@ export function markDuplicateQuestions(parsedQuestions, existingQuestions = []) 
 }
 
 /**
+ * Phân tích chuỗi bảng đáp án nhanh do người dùng dán vào hoặc ở cuối file:
+ * - Có số câu: "1C 2A 10B", "1. C  2. A", "Câu 1: C, Câu 2: A, B"
+ * - Không số câu (theo thứ tự): "C A B D" hoặc "CABD"
+ */
+export function parseAnswerKeyString(rawKeyText) {
+  const text = String(rawKeyText || '').trim();
+  const map = new Map();
+  const sequentialList = [];
+  if (!text) return { map, isSequential: false, sequentialList };
+
+  const numberedRegex = /(?:Câu\s*)?(\d{1,4})\s*(?:[:.\-\/]\s*|\s+)([A-Fa-f](?:\s*[,;&+]\s*[A-Fa-f])*)|(\d{1,4})([A-Fa-f])(?=\s|$|[,;|])/gi;
+  let m;
+  while ((m = numberedRegex.exec(text)) !== null) {
+    const num = Number(m[1] || m[3]);
+    const lettersRaw = (m[2] || m[4] || '').toUpperCase();
+    const indices = [...new Set((lettersRaw.match(/[A-F]/g) || []).map(l => LETTER_TO_INDEX[l]).filter(v => v !== undefined))];
+    if (num > 0 && indices.length > 0) {
+      map.set(num, indices);
+    }
+  }
+
+  if (map.size > 0) {
+    return { map, isSequential: false, sequentialList };
+  }
+
+  // Nếu không có số thứ tự, thử tách theo dãy chữ cái A-F ("C A B D" hoặc "CABD")
+  const tokens = text.toUpperCase().split(/[\s,;|\n]+/).filter(Boolean);
+  if (tokens.length === 1 && /^[A-F]+$/.test(tokens[0])) {
+    tokens[0].split('').forEach(ch => {
+      sequentialList.push([LETTER_TO_INDEX[ch]]);
+    });
+  } else if (tokens.length > 0 && tokens.every(t => /^[A-F](?:[,+&][A-F])*$/.test(t))) {
+    tokens.forEach(t => {
+      const letters = t.match(/[A-F]/g) || [];
+      const indices = [...new Set(letters.map(l => LETTER_TO_INDEX[l]).filter(v => v !== undefined))];
+      if (indices.length > 0) sequentialList.push(indices);
+    });
+  }
+
+  return { map, isSequential: sequentialList.length > 0, sequentialList };
+}
+
+/**
  * Tách bảng đáp án ở cuối file dạng:
  * ĐÁP ÁN:
  * 1A 2B 3C 4D   hoặc   1. A  2. B   hoặc   Câu 1: A, Câu 2: B, C
@@ -48,7 +93,7 @@ function extractTrailingAnswerKey(rawText) {
   const searchStart = Math.max(1, Math.floor(lines.length * 0.3));
   for (let i = lines.length - 1; i >= searchStart; i--) {
     const t = lines[i].trim();
-    if (/^(?:#+\s*)?(?:BẢNG\s+ĐÁP\s+ÁN|ĐÁP\s+ÁN(?:\s+THAM\s+KHẢO|\s+CHI\s+TIẾT)?|ANSWER\s*KEY|KEY)\s*:?\s*$/i.test(t)) {
+    if (/^(?:#+\s*)?(?:BẢNG\s+ĐÁP\s+ÁN|ĐÁP\s+ÁN(?:\s+THAM\s+KHẢO|\s+CHI\s+TIẾT|\s+TRẮC\s+NGHIỆM)?|ANSWER\s*KEY|KEY)\s*:?\s*$/i.test(t)) {
       keyHeaderIdx = i;
       break;
     }
@@ -59,31 +104,119 @@ function extractTrailingAnswerKey(rawText) {
     return { bodyText: text, keyMap };
   }
 
-  const tailLines = lines.slice(keyHeaderIdx + 1).join(' ');
-  const pairRegex = /(?:Câu\s*)?(\d{1,4})\s*(?:[:.\-\/\s])\s*([A-Fa-f](?:\s*[,;&+]\s*[A-Fa-f])*)|(\d{1,4})([A-Fa-f])(?=\s|$|[,;|])/gi;
-  let m;
-  while ((m = pairRegex.exec(tailLines)) !== null) {
-    const num = Number(m[1] || m[3]);
-    const lettersRaw = (m[2] || m[4] || '').toUpperCase();
-    const indices = [...new Set((lettersRaw.match(/[A-F]/g) || []).map(l => LETTER_TO_INDEX[l]).filter(v => v !== undefined))];
-    if (num > 0 && indices.length > 0) {
-      keyMap.set(num, indices);
-    }
-  }
-
-  if (keyMap.size === 0) {
+  const tailText = lines.slice(keyHeaderIdx + 1).join(' ');
+  const parsedKey = parseAnswerKeyString(tailText);
+  if (parsedKey.map.size === 0) {
     return { bodyText: text, keyMap };
   }
 
   return {
     bodyText: lines.slice(0, keyHeaderIdx).join('\n').trim(),
-    keyMap
+    keyMap: parsedKey.map
+  };
+}
+
+function isNoiseLine(trimmed) {
+  if (!trimmed) return false;
+  if (/^(?:Trang|Page)\s+\d+(?:\s*\/\s*\d+)?\s*$/i.test(trimmed)) return true;
+  if (/^[-–—]\s*\d+\s*[-–—]$/.test(trimmed)) return true;
+  if (/^(?:Hình|Đồ thị|Sơ đồ|Bảng)\s*\d+\s*\.?\s*$/i.test(trimmed)) return true;
+  if (/^[-–—]{2,}\s*Hết\s*[-–—]{2,}$/i.test(trimmed) || /^HẾT\.?$/i.test(trimmed)) return true;
+  if (/^(?:hotropka\.io\.vn|ACourse\s*[-–])/i.test(trimmed)) return true;
+  return false;
+}
+
+function isMcqSectionHeader(trimmed) {
+  if (!trimmed || trimmed.length > 75) return false;
+  return /^(?:(?:Phần|Mục)\s*(?:\d+|[IVX]+)\s*[:.\-]?\s*|[IVX]+\.\s*|[A-B]\.\s*)?Trắc\s*nghiệm(?:\s*khách\s*quan)?\s*:?\s*$/i.test(trimmed);
+}
+
+function isEssaySectionHeader(trimmed) {
+  if (!trimmed || trimmed.length > 75) return false;
+  return /^(?:(?:Phần|Mục)\s*(?:\d+|[IVX]+)\s*[:.\-]?\s*|[IVX]+\.\s*|[A-B]\.\s*)?(?:Tự\s*luận|Bài\s*tập\s*tự\s*luận|Câu\s*hỏi\s*tự\s*luận)\s*:?\s*$/i.test(trimmed);
+}
+
+/**
+ * Làm sạch số trang, tiêu đề nhiễu và tự động bỏ phần Tự luận (khi mcqOnly = true)
+ */
+function preprocessExamText(rawText, { mcqOnly = true } = {}) {
+  const lines = String(rawText || '').replace(/\r\n/g, '\n').split('\n');
+
+  // Nếu có tiêu đề "Phần 1: Trắc nghiệm" xuất hiện trước câu hỏi đầu tiên thì cắt bỏ phần tiêu đề trường/đề ở trên
+  let startIdx = 0;
+  if (mcqOnly) {
+    const firstQIdx = lines.findIndex(l => QUESTION_HEADER_REGEX.test(l.trim()));
+    const firstMcqIdx = lines.findIndex(l => isMcqSectionHeader(l.trim()));
+    if (firstMcqIdx >= 0 && (firstQIdx < 0 || firstMcqIdx <= firstQIdx)) {
+      startIdx = firstMcqIdx + 1;
+    }
+  }
+
+  const keptLines = [];
+  let inEssaySection = false;
+  let skippedEssayInSection = 0;
+
+  for (let i = startIdx; i < lines.length; i++) {
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    if (isNoiseLine(trimmed)) continue;
+
+    if (mcqOnly) {
+      if (isEssaySectionHeader(trimmed)) {
+        inEssaySection = true;
+        continue;
+      }
+      if (isMcqSectionHeader(trimmed)) {
+        inEssaySection = false;
+        continue;
+      }
+      if (inEssaySection) {
+        if (QUESTION_HEADER_REGEX.test(trimmed)) {
+          skippedEssayInSection++;
+        }
+        continue;
+      }
+    }
+
+    keptLines.push(line);
+  }
+
+  return {
+    cleanedText: keptLines.join('\n').trim(),
+    skippedEssayInSection
   };
 }
 
 /**
+ * Phát hiện câu tự luận có các ý nhỏ a., b. (ví dụ "a. Tính...", "b. Xác định...")
+ * mà không phải câu trắc nghiệm Đúng/Sai
+ */
+function isLikelyEssayQuestion(prompt, options) {
+  if (options.length < 2) return true;
+  if (options.length >= 3) return false;
+
+  // Khi có đúng 2 lựa chọn a, b: giữ lại nếu là câu Đúng/Sai hoặc Có/Không
+  const joined = options.map(o => o.trim().toLowerCase()).join(' | ');
+  if (/^(?:đúng|sai|true|false|có|không)\b/.test(options[0].trim().toLowerCase()) &&
+      /^(?:đúng|sai|true|false|có|không)\b/.test(options[1].trim().toLowerCase())) {
+    return false;
+  }
+
+  const essayVerbRegex = /^(?:tính|xác định|chứng minh|giải thích|mô tả|trình bày|phân tích|viết|tìm|so sánh|nêu|lập|vẽ|cho biết|hãy|nhận xét|đánh giá|công mà|nhiệt lượng|vận tốc|gia tốc|lực)\b/i;
+  const essaySignalCount = options.filter(opt => {
+    const t = opt.trim();
+    return essayVerbRegex.test(t) || t.endsWith('?');
+  }).length;
+
+  if (essaySignalCount >= 1) return true;
+  if (/trong mỗi quá trình,?\s*hãy xác định/i.test(prompt)) return true;
+  return false;
+}
+
+/**
  * Tách các lựa chọn viết trên cùng 1 dòng, ví dụ:
- * "A. Java   B. Python   C. C++   D. Go" -> thành 4 dòng riêng
+ * "A. Java   B. Python   C. C++   D. Go" hoặc "a) 10 N/m.   b) 100 N/m." -> thành các dòng riêng
  */
 function expandInlineOptionsLine(line) {
   const trimmed = line.trim();
@@ -138,8 +271,6 @@ function splitIntoQuestionBlocks(rawText) {
   if (!text) return [];
 
   const lines = text.split('\n');
-  const headerRegex = /^(?:Câu(?:\s+hỏi)?|Bài|Question|Q)\s*\d+\s*[:.)\-]|\d+\s*[.)]\s+\S/i;
-
   const blocks = [];
   let current = [];
   let inCodeFence = false;
@@ -150,7 +281,7 @@ function splitIntoQuestionBlocks(rawText) {
       inCodeFence = !inCodeFence;
     }
 
-    const isNewHeader = !inCodeFence && headerRegex.test(trimmed);
+    const isNewHeader = !inCodeFence && QUESTION_HEADER_REGEX.test(trimmed);
     if (isNewHeader && current.length > 0) {
       const currentText = current.join('\n').trim();
       if (currentText) blocks.push(currentText);
@@ -164,7 +295,7 @@ function splitIntoQuestionBlocks(rawText) {
     if (lastText) blocks.push(lastText);
   }
 
-  if (blocks.length === 1 && !headerRegex.test(blocks[0].split('\n')[0].trim())) {
+  if (blocks.length === 1 && !QUESTION_HEADER_REGEX.test(blocks[0].split('\n')[0].trim())) {
     const splitByBlank = text.split(/\n\s*\n(?=(?:[^\n]*\n){1,})/).map(s => s.trim()).filter(Boolean);
     if (splitByBlank.length > 1) return splitByBlank;
   }
@@ -172,11 +303,13 @@ function splitIntoQuestionBlocks(rawText) {
   return blocks;
 }
 
-export function parseBulkQuestions(rawText, subjectId, chapterId) {
+export function parseBulkQuestions(rawText, subjectId, chapterId, { mcqOnly = true } = {}) {
   const { bodyText, keyMap } = extractTrailingAnswerKey(rawText);
-  const blocks = splitIntoQuestionBlocks(bodyText);
+  const { cleanedText, skippedEssayInSection } = preprocessExamText(bodyText, { mcqOnly });
+  const blocks = splitIntoQuestionBlocks(cleanedText);
   const questions = [];
   const warnings = [];
+  let skippedEssayCount = skippedEssayInSection;
 
   blocks.forEach((block, blockIdx) => {
     const rawLines = block.split('\n');
@@ -261,16 +394,25 @@ export function parseBulkQuestions(rawText, subjectId, chapterId) {
 
     let prompt = promptLines.join('\n').trim();
     let detectedQNum = null;
-    const qNumMatch = prompt.match(/^(?:Câu(?:\s+hỏi)?|Bài|Question|Q)\s*(\d+)\s*[:.)\-]/i) || prompt.match(/^(\d+)\s*[.)]\s+/);
+    const qNumMatch =
+      prompt.match(/^(?:Câu(?:\s+hỏi)?|Bài|Question|Q)\s*(\d+)(?:\s*[:.)\-]|\s*\n|\s*$)/i) ||
+      prompt.match(/^(\d+)\s*[.)]\s+/);
     if (qNumMatch) {
       detectedQNum = Number(qNumMatch[1]);
     }
 
-    prompt = prompt.replace(/^(?:Câu(?:\s+hỏi)?|Bài|Question|Q)\s*\d+\s*[:.)\-]\s*/i, '');
+    prompt = prompt.replace(/^(?:Câu(?:\s+hỏi)?|Bài|Question|Q)\s*\d+(?:\s*[:.)\-]\s*|\s*\n+|\s*$)/i, '');
     prompt = prompt.replace(/^\d+\s*[.)]\s+/, '').trim();
 
-    if (!prompt || options.length < 2) {
-      warnings.push(`Khối #${blockIdx + 1} thiếu nội dung câu hỏi hoặc có ít hơn 2 đáp án (${prompt.slice(0, 45)}...).`);
+    if (!prompt) return;
+
+    if (mcqOnly && isLikelyEssayQuestion(prompt, options)) {
+      skippedEssayCount++;
+      return;
+    }
+
+    if (options.length < 2) {
+      warnings.push(`Khối #${blockIdx + 1} có ít hơn 2 đáp án (${prompt.slice(0, 45)}...).`);
       return;
     }
 
@@ -290,8 +432,9 @@ export function parseBulkQuestions(rawText, subjectId, chapterId) {
     if (!correctIndices || correctIndices.length === 0) {
       correctIndices = [0];
       needsAnswer = true;
-      warnings.push(`Câu "${prompt.slice(0, 40)}..." chưa có đáp án — tạm đặt A (bạn có thể bấm chọn lại bên dưới).`);
     }
+
+    const hasFigureRef = /\b(?:Hình|Đồ thị|Sơ đồ|Bản vẽ|Figure|Fig\.)\s*\d*\b/i.test(prompt);
 
     questions.push({
       subjectId,
@@ -303,11 +446,13 @@ export function parseBulkQuestions(rawText, subjectId, chapterId) {
       correctIndices,
       explanation: explanationLines.join('\n').trim(),
       difficulty,
-      needsAnswer
+      needsAnswer,
+      sourceNumber: detectedQNum || blockIdx + 1,
+      hasFigureRef
     });
   });
 
-  return { questions, warnings };
+  return { questions, warnings, skippedEssayCount };
 }
 
 /* ==================== FILE IMPORTERS (.docx, .xlsx, .csv, .pdf, .txt) ==================== */
@@ -328,7 +473,7 @@ function isElementMarkedCorrect(el) {
   return markedLen / fullText.length >= 0.55;
 }
 
-export async function parseDocxArrayBuffer(arrayBuffer, subjectId, chapterId) {
+export async function parseDocxArrayBuffer(arrayBuffer, subjectId, chapterId, options = { mcqOnly: true }) {
   if (!window.mammoth || typeof window.mammoth.convertToHtml !== 'function') {
     throw new Error('Thư viện đọc file Word (.docx) chưa tải xong. Hãy kiểm tra kết nối mạng.');
   }
@@ -359,7 +504,6 @@ export async function parseDocxArrayBuffer(arrayBuffer, subjectId, chapterId) {
     }
   }
 
-  const headerRegex = /^(?:Câu(?:\s+hỏi)?|Bài|Question|Q)\s*\d+\s*[:.)\-]|\d+\s*[.)]\s+\S/i;
   const optRegex = /^([A-Fa-f])\s*[.):]\s+(.+)$/;
 
   const grouped = [];
@@ -368,14 +512,14 @@ export async function parseDocxArrayBuffer(arrayBuffer, subjectId, chapterId) {
     const expanded = expandInlineOptionsLine(item.text);
     if (expanded.length > 1) {
       expanded.forEach(subLine => {
-        if (headerRegex.test(subLine) && curGroup.length > 0) {
+        if (QUESTION_HEADER_REGEX.test(subLine) && curGroup.length > 0) {
           grouped.push(curGroup);
           curGroup = [];
         }
         curGroup.push({ text: subLine, marked: false });
       });
     } else {
-      if (headerRegex.test(item.text) && curGroup.length > 0) {
+      if (QUESTION_HEADER_REGEX.test(item.text) && curGroup.length > 0) {
         grouped.push(curGroup);
         curGroup = [];
       }
@@ -400,7 +544,7 @@ export async function parseDocxArrayBuffer(arrayBuffer, subjectId, chapterId) {
   }
 
   const extractedText = reconstructedLines.join('\n');
-  const parsed = parseBulkQuestions(extractedText, subjectId, chapterId);
+  const parsed = parseBulkQuestions(extractedText, subjectId, chapterId, options);
   return {
     ...parsed,
     extractedText,
@@ -425,7 +569,7 @@ export function parseSpreadsheetArrayBuffer(arrayBuffer, subjectId, chapterId) {
   const wb = window.XLSX.read(arrayBuffer, { type: 'array' });
   const firstSheetName = wb.SheetNames[0];
   if (!firstSheetName) {
-    return { questions: [], warnings: ['File Excel/CSV không có sheet dữ liệu nào.'], extractedText: '', sourceType: 'spreadsheet' };
+    return { questions: [], warnings: ['File Excel/CSV không có sheet dữ liệu nào.'], skippedEssayCount: 0, extractedText: '', sourceType: 'spreadsheet' };
   }
 
   const sheet = wb.Sheets[firstSheetName];
@@ -485,7 +629,6 @@ export function parseSpreadsheetArrayBuffer(arrayBuffer, subjectId, chapterId) {
     if (correctIndices.length === 0) {
       correctIndices = [0];
       needsAnswer = true;
-      warnings.push(`Dòng ${rowIdx + 2} ("${prompt.slice(0, 35)}...") chưa rõ đáp án đúng — tạm đặt A.`);
     }
 
     questions.push({
@@ -498,19 +641,93 @@ export function parseSpreadsheetArrayBuffer(arrayBuffer, subjectId, chapterId) {
       correctIndices,
       explanation,
       difficulty,
-      needsAnswer
+      needsAnswer,
+      sourceNumber: rowIdx + 1,
+      hasFigureRef: /\b(?:Hình|Đồ thị|Sơ đồ|Bản vẽ|Figure|Fig\.)\s*\d*\b/i.test(prompt)
     });
   });
 
   return {
     questions,
     warnings,
+    skippedEssayCount: 0,
     extractedText: '',
     sourceType: 'spreadsheet'
   };
 }
 
-export async function parsePdfArrayBuffer(arrayBuffer, subjectId, chapterId) {
+/**
+ * Gom item của PDF.js thành từng dòng theo tọa độ Y (chấp nhận lệch chỉ số trên/dưới)
+ * và sắp theo tọa độ X để giữ đúng thứ tự cột ngang (a) ... b) ... c) ... d) ...).
+ */
+function reconstructPdfPageLines(items) {
+  const validItems = (items || [])
+    .filter(it => it && typeof it.str === 'string' && it.str.length > 0)
+    .map(it => {
+      const tr = it.transform || [10, 0, 0, 10, 0, 0];
+      const fontSize = Math.abs(tr[0] || tr[3] || 10);
+      return {
+        str: it.str,
+        x: Number(tr[4]) || 0,
+        y: Number(tr[5]) || 0,
+        width: Number(it.width) || it.str.length * fontSize * 0.45,
+        fontSize
+      };
+    });
+
+  if (validItems.length === 0) return [];
+
+  // Sắp xếp từ trên xuống dưới (Y giảm dần), rồi trái sang phải (X tăng dần)
+  validItems.sort((a, b) => b.y - a.y || a.x - b.x);
+
+  const lines = [];
+  for (const item of validItems) {
+    if (!item.str.trim() && item.str !== ' ') continue;
+    let targetLine = null;
+    for (let i = lines.length - 1; i >= 0 && i >= lines.length - 4; i--) {
+      const line = lines[i];
+      const tol = Math.max(5.5, line.baseFont * 0.55);
+      if (Math.abs(item.y - line.y) <= tol) {
+        targetLine = line;
+        break;
+      }
+    }
+
+    if (targetLine) {
+      targetLine.items.push(item);
+    } else {
+      lines.push({ y: item.y, baseFont: item.fontSize, items: [item] });
+    }
+  }
+
+  return lines
+    .map(line => {
+      line.items.sort((a, b) => a.x - b.x);
+      let out = '';
+      let prevEndX = null;
+      let prevStr = '';
+
+      for (const it of line.items) {
+        const s = it.str;
+        if (prevEndX !== null) {
+          const gap = it.x - prevEndX;
+          const alreadySpaced = /\s$/.test(prevStr) || /^\s/.test(s);
+          if (gap > 12) {
+            out += '   ';
+          } else if (gap > 1.2 && !alreadySpaced) {
+            out += ' ';
+          }
+        }
+        out += s;
+        prevEndX = it.x + it.width;
+        prevStr = s;
+      }
+      return out.replace(/[ \t]{4,}/g, '   ').trim();
+    })
+    .filter(Boolean);
+}
+
+export async function parsePdfArrayBuffer(arrayBuffer, subjectId, chapterId, options = { mcqOnly: true }) {
   if (!window.pdfjsLib || typeof window.pdfjsLib.getDocument !== 'function') {
     throw new Error('Thư viện đọc PDF chưa tải xong. Hãy kiểm tra kết nối mạng.');
   }
@@ -524,30 +741,12 @@ export async function parsePdfArrayBuffer(arrayBuffer, subjectId, chapterId) {
   for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
     const page = await pdf.getPage(pageNum);
     const content = await page.getTextContent();
-    const lines = [];
-    let currentY = null;
-    let lineBuf = [];
-
-    for (const item of content.items) {
-      if (!item.str) continue;
-      const y = Math.round(item.transform?.[5] ?? 0);
-      if (currentY !== null && Math.abs(y - currentY) > 4) {
-        const joined = lineBuf.join(' ').replace(/\s+/g, ' ').trim();
-        if (joined) lines.push(joined);
-        lineBuf = [];
-      }
-      currentY = y;
-      lineBuf.push(item.str);
-    }
-    if (lineBuf.length > 0) {
-      const joined = lineBuf.join(' ').replace(/\s+/g, ' ').trim();
-      if (joined) lines.push(joined);
-    }
+    const lines = reconstructPdfPageLines(content.items);
     pageTexts.push(lines.join('\n'));
   }
 
   const extractedText = pageTexts.join('\n');
-  const parsed = parseBulkQuestions(extractedText, subjectId, chapterId);
+  const parsed = parseBulkQuestions(extractedText, subjectId, chapterId, options);
   return {
     ...parsed,
     extractedText,
@@ -555,7 +754,7 @@ export async function parsePdfArrayBuffer(arrayBuffer, subjectId, chapterId) {
   };
 }
 
-export async function importQuestionsFromFile(file, subjectId, chapterId) {
+export async function importQuestionsFromFile(file, subjectId, chapterId, options = { mcqOnly: true }) {
   const name = String(file?.name || '').toLowerCase();
   const ext = name.includes('.') ? name.split('.').pop() : '';
 
@@ -565,7 +764,7 @@ export async function importQuestionsFromFile(file, subjectId, chapterId) {
 
   if (ext === 'docx') {
     const buf = await file.arrayBuffer();
-    return parseDocxArrayBuffer(buf, subjectId, chapterId);
+    return parseDocxArrayBuffer(buf, subjectId, chapterId, options);
   }
 
   if (ext === 'xlsx' || ext === 'xls' || ext === 'csv') {
@@ -575,12 +774,12 @@ export async function importQuestionsFromFile(file, subjectId, chapterId) {
 
   if (ext === 'pdf') {
     const buf = await file.arrayBuffer();
-    return parsePdfArrayBuffer(buf, subjectId, chapterId);
+    return parsePdfArrayBuffer(buf, subjectId, chapterId, options);
   }
 
   if (ext === 'txt' || ext === 'md' || ext === 'text') {
     const text = await file.text();
-    const parsed = parseBulkQuestions(text, subjectId, chapterId);
+    const parsed = parseBulkQuestions(text, subjectId, chapterId, options);
     return {
       ...parsed,
       extractedText: text,

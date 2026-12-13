@@ -419,10 +419,16 @@
           <textarea id="admin-bulk-text" rows="5" placeholder="Ví dụ 1: Câu 1: ... A. ... B. ... C. ... D. ... Đáp án: B
 Ví dụ 2: Có bảng ĐÁP ÁN ở cuối file: 1A 2B 3C 4D" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono"></textarea>
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <label class="flex items-center gap-2 text-xs font-medium cursor-pointer select-none">
-              <input id="admin-bulk-skip-dups" type="checkbox" checked onchange="uqAdminBulkToggleSkipDups()" class="rounded text-indigo-600" />
-              <span>Tự động bỏ qua câu trùng lặp với ngân hàng hiện có</span>
-            </label>
+            <div class="flex flex-col gap-1.5">
+              <label class="flex items-center gap-2 text-xs font-medium cursor-pointer select-none">
+                <input id="admin-bulk-mcq-only" type="checkbox" checked onchange="uqAdminBulkToggleMcqOnly()" class="rounded text-indigo-600" />
+                <span>Chỉ lấy câu Trắc nghiệm (tự động bỏ qua phần Tự luận &amp; số trang)</span>
+              </label>
+              <label class="flex items-center gap-2 text-xs font-medium cursor-pointer select-none">
+                <input id="admin-bulk-skip-dups" type="checkbox" checked onchange="uqAdminBulkToggleSkipDups()" class="rounded text-indigo-600" />
+                <span>Tự động bỏ qua câu trùng lặp với ngân hàng hiện có</span>
+              </label>
+            </div>
             <button type="button" onclick="uqAdminPreviewBulk()" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold">
               Phân tích văn bản
             </button>
