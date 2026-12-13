@@ -746,12 +746,219 @@ export async function parsePdfArrayBuffer(arrayBuffer, subjectId, chapterId, opt
   }
 
   const extractedText = pageTexts.join('\n');
+  const isScannedPdf = extractedText.trim().length < 20;
   const parsed = parseBulkQuestions(extractedText, subjectId, chapterId, options);
   return {
     ...parsed,
     extractedText,
-    sourceType: 'pdf'
+    sourceType: 'pdf',
+    isScannedPdf,
+    pageCount: pdf.numPages
   };
+}
+
+function arrayBufferToBase64(arrayBuffer) {
+  const bytes = new Uint8Array(arrayBuffer);
+  const chunkSize = 0x8000;
+  const chunks = [];
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    chunks.push(String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize)));
+  }
+  return btoa(chunks.join(''));
+}
+
+let tesseractLoadPromise = null;
+function loadTesseractScript() {
+  if (window.Tesseract) return Promise.resolve(window.Tesseract);
+  if (!tesseractLoadPromise) {
+    tesseractLoadPromise = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+      script.async = true;
+      script.onload = () => (window.Tesseract ? resolve(window.Tesseract) : reject(new Error('Không tải được Tesseract OCR.')));
+      script.onerror = () => reject(new Error('Không tải được thư viện OCR từ CDN.'));
+      document.head.appendChild(script);
+    });
+  }
+  return tesseractLoadPromise;
+}
+
+/**
+ * Quét chữ trực tiếp trên trình duyệt cho file PDF dạng ảnh/scan (miễn phí, không cần API Key).
+ */
+export async function extractTextFromPdfWithOCR(file, onProgress = () => {}) {
+  if (!window.pdfjsLib || typeof window.pdfjsLib.getDocument !== 'function') {
+    throw new Error('Thư viện đọc PDF chưa tải xong.');
+  }
+  const Tesseract = await loadTesseractScript();
+  window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+    'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+
+  const buf = await file.arrayBuffer();
+  const pdf = await window.pdfjsLib.getDocument({ data: buf }).promise;
+  const worker = await Tesseract.createWorker('vie+eng');
+  const pageTexts = [];
+
+  try {
+    for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+      onProgress(pageNum, pdf.numPages);
+      const page = await pdf.getPage(pageNum);
+      const viewport = page.getViewport({ scale: 2.0 });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.ceil(viewport.width);
+      canvas.height = Math.ceil(viewport.height);
+      const ctx = canvas.getContext('2d');
+      await page.render({ canvasContext: ctx, viewport }).promise;
+      const res = await worker.recognize(canvas);
+      const txt = (res?.data?.text || '').trim();
+      if (txt) pageTexts.push(txt);
+    }
+  } finally {
+    await worker.terminate().catch(() => {});
+  }
+
+  return pageTexts.join('\n\n');
+}
+
+/**
+ * Dùng Gemini Vision đọc trực tiếp file PDF scan/ảnh:
+ * - Tự động bỏ qua phần Tự luận (khi mcqOnly = true)
+ * - Giữ chuẩn công thức Toán/Lý ($...$) và code
+ * - Tự giải đáp án & giải thích nếu file đề chưa đánh dấu đáp án (khi autoSolve = true)
+ */
+export async function extractMcqFromPdfWithGemini({
+  file,
+  subjectId,
+  chapterId,
+  mcqOnly = true,
+  autoSolve = true,
+  apiKey
+}) {
+  const key = String(apiKey || '').trim();
+  if (!key) throw new Error('Vui lòng nhập Gemini API Key để đọc file PDF dạng ảnh.');
+  if (!file) throw new Error('Chưa có file PDF để xử lý.');
+  if (file.size > 18 * 1024 * 1024) {
+    throw new Error('File PDF vượt quá 18MB. Hãy tách bớt trang hoặc dùng chế độ Quét OCR.');
+  }
+
+  const buf = await file.arrayBuffer();
+  const base64Data = arrayBufferToBase64(buf);
+
+  const instruction = [
+    `Hãy đọc toàn bộ file PDF đề thi tiếng Việt đính kèm.`,
+    mcqOnly
+      ? `QUAN TRỌNG: CHỈ trích xuất các câu hỏi TRẮC NGHIỆM (có các lựa chọn A/B/C/D hoặc a/b/c/d). BỎ QUA hoàn toàn phần Tự luận (ví dụ "Phần 2: Tự luận", các câu yêu cầu tính/trình bày không có 4 đáp án A/B/C/D), bỏ qua số trang và tiêu đề trang web.`
+      : `Trích xuất toàn bộ câu hỏi trong tài liệu.`,
+    `Công thức toán/lý/hóa viết bằng LaTeX trong $...$ (ví dụ $m^2/s^2$, $V_1$, $30^\\circ$). Đoạn code bọc trong \`\`\`c ... \`\`\`.`,
+    autoSolve
+      ? `Nếu file PDF đã có đánh dấu/bảng đáp án thì lấy đúng đáp án đó. Nếu file PDF CHƯA có đáp án, hãy tự giải chính xác từng câu và điền "correctIndices", đồng thời viết "explanation" ngắn gọn, đặt "hasMarkedAnswer": true.`
+      : `Nếu file PDF có đánh dấu đáp án hoặc bảng đáp án cuối đề thì điền "correctIndices" và "hasMarkedAnswer": true; nếu chưa có đáp án thì đặt "correctIndices": [0] và "hasMarkedAnswer": false.`,
+    `Trả về ĐÚNG 1 đối tượng JSON (không markdown ngoài JSON) theo schema:`,
+    `{`,
+    `  "skippedEssayCount": 0,`,
+    `  "questions": [`,
+    `    {`,
+    `      "sourceNumber": 1,`,
+    `      "type": "single",`,
+    `      "prompt": "Nội dung câu hỏi",`,
+    `      "options": ["Lựa chọn A", "Lựa chọn B", "Lựa chọn C", "Lựa chọn D"],`,
+    `      "correctIndices": [0],`,
+    `      "hasMarkedAnswer": true,`,
+    `      "explanation": "Giải thích ngắn gọn",`,
+    `      "hasFigureRef": false,`,
+    `      "difficulty": "medium"`,
+    `    }`,
+    `  ]`,
+    `}`
+  ].join('\n');
+
+  const models = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+  let lastError = null;
+
+  for (const model of models) {
+    const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': key
+      },
+      body: JSON.stringify({
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              { inline_data: { mime_type: 'application/pdf', data: base64Data } },
+              { text: instruction }
+            ]
+          }
+        ],
+        generationConfig: {
+          temperature: 0.1,
+          responseMimeType: 'application/json'
+        }
+      })
+    });
+
+    if (!resp.ok) {
+      const errJson = await resp.json().catch(() => ({}));
+      lastError = new Error(errJson?.error?.message || `HTTP ${resp.status}`);
+      continue;
+    }
+
+    const json = await resp.json();
+    const parts = json?.candidates?.[0]?.content?.parts || [];
+    const textPart = parts.find(p => !p.thought && p.text) || parts[parts.length - 1];
+    if (!textPart || !textPart.text) {
+      lastError = new Error('Gemini không trả về nội dung.');
+      continue;
+    }
+
+    let cleaned = textPart.text.trim();
+    cleaned = cleaned.replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```$/i, '').trim();
+    const parsed = JSON.parse(cleaned);
+    const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.questions) ? parsed.questions : [];
+    if (list.length === 0) {
+      lastError = new Error('Gemini không tìm thấy câu trắc nghiệm nào trong file PDF này.');
+      continue;
+    }
+
+    const questions = list
+      .filter(item => item && item.prompt && Array.isArray(item.options) && item.options.length >= 2)
+      .map((item, idx) => {
+        const opts = item.options.slice(0, 6).map(o => String(o).trim()).filter(Boolean);
+        let correct = Array.isArray(item.correctIndices)
+          ? item.correctIndices.map(Number).filter(i => Number.isInteger(i) && i >= 0 && i < opts.length)
+          : [0];
+        if (correct.length === 0) correct = [0];
+        const prompt = String(item.prompt).trim();
+        const needsAnswer = !autoSolve && item.hasMarkedAnswer === false;
+        return {
+          subjectId,
+          chapterId: chapterId || 'general',
+          type: correct.length > 1 || item.type === 'multiple' ? 'multiple' : 'single',
+          prompt,
+          imageUrl: '',
+          options: opts,
+          correctIndices: [...new Set(correct)].sort((a, b) => a - b),
+          explanation: String(item.explanation || '').trim(),
+          difficulty: ['easy', 'medium', 'hard'].includes(item.difficulty) ? item.difficulty : 'medium',
+          needsAnswer,
+          sourceNumber: Number(item.sourceNumber) || idx + 1,
+          hasFigureRef: Boolean(item.hasFigureRef) || /\b(?:Hình|Đồ thị|Sơ đồ|Bản vẽ|Figure|Fig\.)\s*\d*\b/i.test(prompt)
+        };
+      });
+
+    return {
+      questions,
+      warnings: [],
+      skippedEssayCount: Number(parsed?.skippedEssayCount) || 0,
+      extractedText: '',
+      sourceType: 'pdf-gemini',
+      isScannedPdf: false
+    };
+  }
+
+  throw lastError || new Error('Không thể đọc file PDF qua Gemini API.');
 }
 
 export async function importQuestionsFromFile(file, subjectId, chapterId, options = { mcqOnly: true }) {
