@@ -821,8 +821,78 @@ export async function extractTextFromPdfWithOCR(file, onProgress = () => {}) {
   return pageTexts.join('\n\n');
 }
 
+const GEMINI_MODELS = ['gemini-4-hydrogen', 'gemini-4-neon', 'gemini-3.5-flash-lite'];
+
+function extractTextFromInteractionResponse(json) {
+  const steps = Array.isArray(json?.steps) ? json.steps : [];
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const step = steps[i];
+    if (step?.type === 'model_output' && Array.isArray(step.content)) {
+      const texts = step.content
+        .filter(p => p && p.type === 'text' && typeof p.text === 'string')
+        .map(p => p.text);
+      if (texts.length > 0) return texts.join('');
+    }
+  }
+  const outputs = Array.isArray(json?.outputs) ? json.outputs : [];
+  for (let i = outputs.length - 1; i >= 0; i--) {
+    if (outputs[i]?.type === 'text' && typeof outputs[i].text === 'string') {
+      return outputs[i].text;
+    }
+  }
+  return '';
+}
+
+async function callGeminiInteractionsJson({ input, systemInstruction = '', responseSchema, apiKey }) {
+  let lastError = null;
+
+  for (const model of GEMINI_MODELS) {
+    const body = {
+      model,
+      store: false,
+      input,
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: responseSchema
+      }
+    };
+    if (systemInstruction) {
+      body.system_instruction = systemInstruction;
+    }
+
+    const resp = await fetch('https://generativelanguage.googleapis.com/v1/interactions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey
+      },
+      body: JSON.stringify(body)
+    });
+
+    if (!resp.ok) {
+      const errJson = await resp.json().catch(() => ({}));
+      lastError = new Error(errJson?.error?.message || errJson?.message || `HTTP ${resp.status}`);
+      continue;
+    }
+
+    const json = await resp.json();
+    const rawText = extractTextFromInteractionResponse(json);
+    if (!rawText || !rawText.trim()) {
+      lastError = new Error(`Model ${model} không trả về nội dung.`);
+      continue;
+    }
+
+    let cleaned = rawText.trim();
+    cleaned = cleaned.replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```$/i, '').trim();
+    return JSON.parse(cleaned);
+  }
+
+  throw lastError || new Error('Không thể kết nối Gemini Interactions API.');
+}
+
 /**
- * Dùng Gemini Vision đọc trực tiếp file PDF scan/ảnh:
+ * Dùng Gemini 4 (Interactions API) đọc trực tiếp file PDF scan/ảnh:
  * - Tự động bỏ qua phần Tự luận (khi mcqOnly = true)
  * - Giữ chuẩn công thức Toán/Lý ($...$) và code
  * - Tự giải đáp án & giải thích nếu file đề chưa đánh dấu đáp án (khi autoSolve = true)
@@ -853,113 +923,84 @@ export async function extractMcqFromPdfWithGemini({
     `Công thức toán/lý/hóa viết bằng LaTeX trong $...$ (ví dụ $m^2/s^2$, $V_1$, $30^\\circ$). Đoạn code bọc trong \`\`\`c ... \`\`\`.`,
     autoSolve
       ? `Nếu file PDF đã có đánh dấu/bảng đáp án thì lấy đúng đáp án đó. Nếu file PDF CHƯA có đáp án, hãy tự giải chính xác từng câu và điền "correctIndices", đồng thời viết "explanation" ngắn gọn, đặt "hasMarkedAnswer": true.`
-      : `Nếu file PDF có đánh dấu đáp án hoặc bảng đáp án cuối đề thì điền "correctIndices" và "hasMarkedAnswer": true; nếu chưa có đáp án thì đặt "correctIndices": [0] và "hasMarkedAnswer": false.`,
-    `Trả về ĐÚNG 1 đối tượng JSON (không markdown ngoài JSON) theo schema:`,
-    `{`,
-    `  "skippedEssayCount": 0,`,
-    `  "questions": [`,
-    `    {`,
-    `      "sourceNumber": 1,`,
-    `      "type": "single",`,
-    `      "prompt": "Nội dung câu hỏi",`,
-    `      "options": ["Lựa chọn A", "Lựa chọn B", "Lựa chọn C", "Lựa chọn D"],`,
-    `      "correctIndices": [0],`,
-    `      "hasMarkedAnswer": true,`,
-    `      "explanation": "Giải thích ngắn gọn",`,
-    `      "hasFigureRef": false,`,
-    `      "difficulty": "medium"`,
-    `    }`,
-    `  ]`,
-    `}`
+      : `Nếu file PDF có đánh dấu đáp án hoặc bảng đáp án cuối đề thì điền "correctIndices" và "hasMarkedAnswer": true; nếu chưa có đáp án thì đặt "correctIndices": [0] và "hasMarkedAnswer": false.`
   ].join('\n');
 
-  const models = ['gemini-2.5-flash', 'gemini-2.0-flash'];
-  let lastError = null;
-
-  for (const model of models) {
-    const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': key
-      },
-      body: JSON.stringify({
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              { inline_data: { mime_type: 'application/pdf', data: base64Data } },
-              { text: instruction }
-            ]
-          }
-        ],
-        generationConfig: {
-          temperature: 0.1,
-          responseMimeType: 'application/json'
+  const responseSchema = {
+    type: 'object',
+    properties: {
+      skippedEssayCount: { type: 'integer' },
+      questions: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            sourceNumber: { type: 'integer' },
+            type: { type: 'string', enum: ['single', 'multiple'] },
+            prompt: { type: 'string' },
+            options: { type: 'array', items: { type: 'string' } },
+            correctIndices: { type: 'array', items: { type: 'integer' } },
+            hasMarkedAnswer: { type: 'boolean' },
+            explanation: { type: 'string' },
+            hasFigureRef: { type: 'boolean' },
+            difficulty: { type: 'string', enum: ['easy', 'medium', 'hard'] }
+          },
+          required: ['prompt', 'options', 'correctIndices']
         }
-      })
-    });
+      }
+    },
+    required: ['questions']
+  };
 
-    if (!resp.ok) {
-      const errJson = await resp.json().catch(() => ({}));
-      lastError = new Error(errJson?.error?.message || `HTTP ${resp.status}`);
-      continue;
-    }
+  const parsed = await callGeminiInteractionsJson({
+    apiKey: key,
+    systemInstruction: 'Bạn là trợ lý trích xuất đề thi trắc nghiệm đại học chính xác. Chỉ xuất JSON đúng schema.',
+    input: [
+      { type: 'document', data: base64Data, mime_type: 'application/pdf' },
+      { type: 'text', text: instruction }
+    ],
+    responseSchema
+  });
 
-    const json = await resp.json();
-    const parts = json?.candidates?.[0]?.content?.parts || [];
-    const textPart = parts.find(p => !p.thought && p.text) || parts[parts.length - 1];
-    if (!textPart || !textPart.text) {
-      lastError = new Error('Gemini không trả về nội dung.');
-      continue;
-    }
-
-    let cleaned = textPart.text.trim();
-    cleaned = cleaned.replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```$/i, '').trim();
-    const parsed = JSON.parse(cleaned);
-    const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.questions) ? parsed.questions : [];
-    if (list.length === 0) {
-      lastError = new Error('Gemini không tìm thấy câu trắc nghiệm nào trong file PDF này.');
-      continue;
-    }
-
-    const questions = list
-      .filter(item => item && item.prompt && Array.isArray(item.options) && item.options.length >= 2)
-      .map((item, idx) => {
-        const opts = item.options.slice(0, 6).map(o => String(o).trim()).filter(Boolean);
-        let correct = Array.isArray(item.correctIndices)
-          ? item.correctIndices.map(Number).filter(i => Number.isInteger(i) && i >= 0 && i < opts.length)
-          : [0];
-        if (correct.length === 0) correct = [0];
-        const prompt = String(item.prompt).trim();
-        const needsAnswer = !autoSolve && item.hasMarkedAnswer === false;
-        return {
-          subjectId,
-          chapterId: chapterId || 'general',
-          type: correct.length > 1 || item.type === 'multiple' ? 'multiple' : 'single',
-          prompt,
-          imageUrl: '',
-          options: opts,
-          correctIndices: [...new Set(correct)].sort((a, b) => a - b),
-          explanation: String(item.explanation || '').trim(),
-          difficulty: ['easy', 'medium', 'hard'].includes(item.difficulty) ? item.difficulty : 'medium',
-          needsAnswer,
-          sourceNumber: Number(item.sourceNumber) || idx + 1,
-          hasFigureRef: Boolean(item.hasFigureRef) || /\b(?:Hình|Đồ thị|Sơ đồ|Bản vẽ|Figure|Fig\.)\s*\d*\b/i.test(prompt)
-        };
-      });
-
-    return {
-      questions,
-      warnings: [],
-      skippedEssayCount: Number(parsed?.skippedEssayCount) || 0,
-      extractedText: '',
-      sourceType: 'pdf-gemini',
-      isScannedPdf: false
-    };
+  const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.questions) ? parsed.questions : [];
+  if (list.length === 0) {
+    throw new Error('Gemini không tìm thấy câu trắc nghiệm nào trong file PDF này.');
   }
 
-  throw lastError || new Error('Không thể đọc file PDF qua Gemini API.');
+  const questions = list
+    .filter(item => item && item.prompt && Array.isArray(item.options) && item.options.length >= 2)
+    .map((item, idx) => {
+      const opts = item.options.slice(0, 6).map(o => String(o).trim()).filter(Boolean);
+      let correct = Array.isArray(item.correctIndices)
+        ? item.correctIndices.map(Number).filter(i => Number.isInteger(i) && i >= 0 && i < opts.length)
+        : [0];
+      if (correct.length === 0) correct = [0];
+      const prompt = String(item.prompt).trim();
+      const needsAnswer = !autoSolve && item.hasMarkedAnswer === false;
+      return {
+        subjectId,
+        chapterId: chapterId || 'general',
+        type: correct.length > 1 || item.type === 'multiple' ? 'multiple' : 'single',
+        prompt,
+        imageUrl: '',
+        options: opts,
+        correctIndices: [...new Set(correct)].sort((a, b) => a - b),
+        explanation: String(item.explanation || '').trim(),
+        difficulty: ['easy', 'medium', 'hard'].includes(item.difficulty) ? item.difficulty : 'medium',
+        needsAnswer,
+        sourceNumber: Number(item.sourceNumber) || idx + 1,
+        hasFigureRef: Boolean(item.hasFigureRef) || /\b(?:Hình|Đồ thị|Sơ đồ|Bản vẽ|Figure|Fig\.)\s*\d*\b/i.test(prompt)
+      };
+    });
+
+  return {
+    questions,
+    warnings: [],
+    skippedEssayCount: Number(parsed?.skippedEssayCount) || 0,
+    extractedText: '',
+    sourceType: 'pdf-gemini',
+    isScannedPdf: false
+  };
 }
 
 export async function importQuestionsFromFile(file, subjectId, chapterId, options = { mcqOnly: true }) {
@@ -1024,81 +1065,61 @@ export async function generateQuestionsWithGemini({
     `Môn học: ${subjectName || 'Đại học'}. Chương/Chủ đề: ${chapterName || 'Tổng hợp'}.`,
     `Độ khó ưu tiên: ${diffLabel}.`,
     `Nếu có đoạn mã nguồn, bọc trong markdown \`\`\`c ... \`\`\`. Nếu có công thức toán, bọc trong $...$ hoặc $$...$$.`,
-    `Trả về JSON array hợp lệ (không markdown ngoài JSON), mỗi phần tử có cấu trúc:`,
-    `{`,
-    `  "type": "single" hoặc "multiple",`,
-    `  "prompt": "Nội dung câu hỏi rõ ràng",`,
-    `  "options": ["Đáp án 0", "Đáp án 1", "Đáp án 2", "Đáp án 3"],`,
-    `  "correctIndices": [0],`,
-    `  "explanation": "Giải thích ngắn gọn tại sao đáp án đó đúng theo giáo trình",`,
-    `  "difficulty": "${difficulty}"`,
-    `}`,
     `Giáo trình đầu vào:\n"""\n${content.slice(0, 24000)}\n"""`
   ].join('\n');
 
-  const models = ['gemini-2.5-flash', 'gemini-2.0-flash'];
-  let lastError = null;
-
-  for (const model of models) {
-    const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': key
-      },
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts: [{ text: systemPrompt }] }],
-        generationConfig: {
-          temperature: 0.3,
-          responseMimeType: 'application/json'
+  const responseSchema = {
+    type: 'object',
+    properties: {
+      questions: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            type: { type: 'string', enum: ['single', 'multiple'] },
+            prompt: { type: 'string' },
+            options: { type: 'array', items: { type: 'string' } },
+            correctIndices: { type: 'array', items: { type: 'integer' } },
+            explanation: { type: 'string' },
+            difficulty: { type: 'string', enum: ['easy', 'medium', 'hard'] }
+          },
+          required: ['prompt', 'options', 'correctIndices']
         }
-      })
-    });
+      }
+    },
+    required: ['questions']
+  };
 
-    if (!resp.ok) {
-      const errJson = await resp.json().catch(() => ({}));
-      lastError = new Error(errJson?.error?.message || `HTTP ${resp.status}`);
-      continue;
-    }
+  const parsed = await callGeminiInteractionsJson({
+    apiKey: key,
+    systemInstruction: 'Chỉ trả về JSON hợp lệ theo schema.',
+    input: systemPrompt,
+    responseSchema
+  });
 
-    const json = await resp.json();
-    const parts = json?.candidates?.[0]?.content?.parts || [];
-    const textPart = parts.find(p => !p.thought && p.text) || parts[parts.length - 1];
-    if (!textPart || !textPart.text) {
-      lastError = new Error('Gemini không trả về nội dung.');
-      continue;
-    }
-
-    let cleaned = textPart.text.trim();
-    cleaned = cleaned.replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```$/i, '').trim();
-    const parsed = JSON.parse(cleaned);
-    const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.questions) ? parsed.questions : [];
-    if (list.length === 0) {
-      lastError = new Error('AI không tạo được câu hỏi hợp lệ từ nội dung này.');
-      continue;
-    }
-
-    return list
-      .filter(item => item && item.prompt && Array.isArray(item.options) && item.options.length >= 2)
-      .map(item => {
-        const opts = item.options.slice(0, 6).map(o => String(o).trim()).filter(Boolean);
-        let correct = Array.isArray(item.correctIndices)
-          ? item.correctIndices.map(Number).filter(i => Number.isInteger(i) && i >= 0 && i < opts.length)
-          : [0];
-        if (correct.length === 0) correct = [0];
-        return {
-          subjectId,
-          chapterId: chapterId || 'general',
-          type: correct.length > 1 || item.type === 'multiple' ? 'multiple' : 'single',
-          prompt: String(item.prompt).trim(),
-          imageUrl: '',
-          options: opts,
-          correctIndices: [...new Set(correct)].sort((a, b) => a - b),
-          explanation: String(item.explanation || '').trim(),
-          difficulty: ['easy', 'medium', 'hard'].includes(item.difficulty) ? item.difficulty : difficulty
-        };
-      });
+  const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.questions) ? parsed.questions : [];
+  if (list.length === 0) {
+    throw new Error('AI không tạo được câu hỏi hợp lệ từ nội dung này.');
   }
 
-  throw lastError || new Error('Không thể kết nối Gemini API.');
+  return list
+    .filter(item => item && item.prompt && Array.isArray(item.options) && item.options.length >= 2)
+    .map(item => {
+      const opts = item.options.slice(0, 6).map(o => String(o).trim()).filter(Boolean);
+      let correct = Array.isArray(item.correctIndices)
+        ? item.correctIndices.map(Number).filter(i => Number.isInteger(i) && i >= 0 && i < opts.length)
+        : [0];
+      if (correct.length === 0) correct = [0];
+      return {
+        subjectId,
+        chapterId: chapterId || 'general',
+        type: correct.length > 1 || item.type === 'multiple' ? 'multiple' : 'single',
+        prompt: String(item.prompt).trim(),
+        imageUrl: '',
+        options: opts,
+        correctIndices: [...new Set(correct)].sort((a, b) => a - b),
+        explanation: String(item.explanation || '').trim(),
+        difficulty: ['easy', 'medium', 'hard'].includes(item.difficulty) ? item.difficulty : difficulty
+      };
+    });
 }
