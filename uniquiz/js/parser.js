@@ -746,7 +746,8 @@ export async function parsePdfArrayBuffer(arrayBuffer, subjectId, chapterId, opt
   }
 
   const extractedText = pageTexts.join('\n');
-  const isScannedPdf = extractedText.trim().length < 20;
+  const meaningfulText = preprocessExamText(extractedText, { mcqOnly: false }).cleanedText.trim();
+  const isScannedPdf = meaningfulText.length < 20;
   const parsed = parseBulkQuestions(extractedText, subjectId, chapterId, options);
   return {
     ...parsed,

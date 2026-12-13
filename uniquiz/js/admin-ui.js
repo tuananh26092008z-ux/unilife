@@ -1088,6 +1088,25 @@ function renderBulkPreviewUI() {
   `;
 }
 
+function setScannedBoxHighlight(highlighted, customTitle = null) {
+  const box = document.getElementById('admin-bulk-scanned-box');
+  const titleEl = document.getElementById('admin-bulk-scanned-title');
+  if (!box) return;
+  if (highlighted) {
+    box.className = 'rounded-2xl bg-amber-500/10 border border-amber-500/40 ring-2 ring-amber-500/30 p-4 space-y-3 transition-all';
+    if (titleEl) {
+      titleEl.className = 'text-xs font-extrabold text-amber-700 dark:text-amber-300';
+      titleEl.textContent = customTitle || 'Phát hiện file PDF dạng ảnh / scan (không có lớp chữ gốc)';
+    }
+  } else {
+    box.className = 'rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 p-4 space-y-3 transition-all';
+    if (titleEl) {
+      titleEl.className = 'text-xs font-extrabold text-slate-800 dark:text-slate-100';
+      titleEl.textContent = customTitle || 'Đọc PDF dạng ảnh / scan (Gemini AI hoặc OCR miễn phí)';
+    }
+  }
+}
+
 export function openAdminBulkModal(subjectId) {
   bulkPreviewItems = [];
   bulkWarnings = [];
@@ -1103,7 +1122,7 @@ export function openAdminBulkModal(subjectId) {
     statusEl.textContent = '';
     statusEl.classList.add('hidden');
   }
-  document.getElementById('admin-bulk-scanned-box')?.classList.add('hidden');
+  setScannedBoxHighlight(false);
   try {
     const keyInput = document.getElementById('admin-bulk-gemini-key');
     if (keyInput) keyInput.value = localStorage.getItem(GEMINI_KEY_STORAGE) || '';
@@ -1146,7 +1165,8 @@ async function processUploadedQuizFile(file) {
 
     const skipped = Number(result.skippedEssayCount) || 0;
     if (result.isScannedPdf) {
-      scannedBox?.classList.remove('hidden');
+      setScannedBoxHighlight(true, `File "${file.name}" là PDF ảnh/scan (${result.pageCount || '?'} trang)`);
+      scannedBox?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       try {
         const keyInput = document.getElementById('admin-bulk-gemini-key');
         if (keyInput && !keyInput.value) {
@@ -1154,14 +1174,20 @@ async function processUploadedQuizFile(file) {
         }
       } catch (_) {}
       if (statusEl) {
-        statusEl.textContent = `"${file.name}" là PDF ảnh/scan (${result.pageCount || '?'} trang) — hãy chọn Gemini AI hoặc Quét OCR bên dưới`;
+        statusEl.textContent = `"${file.name}" là PDF ảnh/scan (${result.pageCount || '?'} trang) — hãy bấm Gemini AI hoặc Quét OCR bên dưới`;
       }
       applyBulkParsedResult([], [], subjectId, 0);
-      adminHooks.onToast('File PDF này là dạng ảnh/scan (không có lớp chữ). Hãy bấm "Đọc PDF bằng Gemini AI" hoặc "Quét chữ OCR" bên dưới!', 'info');
+      adminHooks.onToast('PDF dạng ảnh/scan: hãy bấm "Đọc PDF bằng Gemini AI" hoặc "Quét chữ OCR" bên dưới!', 'info');
       return;
     }
 
-    scannedBox?.classList.add('hidden');
+    if (result.sourceType === 'pdf' && result.questions.length === 0) {
+      setScannedBoxHighlight(true, `Chưa tách được câu từ "${file.name}" — hãy thử Gemini AI hoặc OCR`);
+      scannedBox?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    } else {
+      setScannedBoxHighlight(false);
+    }
+
     if (statusEl) {
       statusEl.textContent = `Đã đọc "${file.name}" (${result.questions.length} câu trắc nghiệm${skipped > 0 ? `, bỏ ${skipped} câu tự luận` : ''})`;
     }
@@ -1171,7 +1197,6 @@ async function processUploadedQuizFile(file) {
         `Đã lọc ${result.questions.length} câu trắc nghiệm từ "${file.name}"${skipped > 0 ? ` (bỏ qua ${skipped} câu tự luận)` : ''}!`
       );
     } else {
-      if (result.sourceType === 'pdf') scannedBox?.classList.remove('hidden');
       adminHooks.onToast('Đã đọc file nhưng chưa nhận diện được câu trắc nghiệm nào.', 'warning');
     }
   } catch (err) {

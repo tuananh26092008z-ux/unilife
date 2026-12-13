@@ -1,4 +1,4 @@
-const CACHE_NAME = 'uniquiz-shell-v1';
+const CACHE_NAME = 'uniquiz-shell-v2';
 const PRECACHE_URLS = [
   './',
   './index.html',
@@ -47,9 +47,9 @@ self.addEventListener('fetch', event => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // Network-first để bản cập nhật trên GitHub Pages luôn lấy bản mới khi có mạng
+  // Network-first + bypass HTTP cache để bản cập nhật trên GitHub Pages luôn lấy bản mới ngay
   event.respondWith(
-    fetch(req)
+    fetch(req, { cache: 'no-store' })
       .then(networkResp => {
         if (networkResp && networkResp.status === 200 && networkResp.type === 'basic') {
           const copy = networkResp.clone();
