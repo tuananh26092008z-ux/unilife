@@ -920,6 +920,7 @@ export async function extractMcqFromPdfWithGemini({
     mcqOnly
       ? `QUAN TRỌNG: CHỈ trích xuất các câu hỏi TRẮC NGHIỆM (có các lựa chọn A/B/C/D hoặc a/b/c/d). BỎ QUA hoàn toàn phần Tự luận (ví dụ "Phần 2: Tự luận", các câu yêu cầu tính/trình bày không có 4 đáp án A/B/C/D), bỏ qua số trang và tiêu đề trang web.`
       : `Trích xuất toàn bộ câu hỏi trong tài liệu.`,
+    `NHẬN DIỆN HÌNH ẢNH / ĐỒ THỊ / SƠ ĐỒ: Nếu câu hỏi nào có hình vẽ, đồ thị, mạch điện hoặc sơ đồ đi kèm (ví dụ "Hình 1", "Hình 2", "đồ thị dưới đây"), hãy đặt "hasFigureRef": true VÀ trả thêm "figureBox" gồm số trang PDF (page >= 1) và khung tọa độ [ymin, xmin, ymax, xmax] chuẩn hóa 0..1000 (góc trên trái là 0,0; dưới phải là 1000,1000) bao trọn hình vẽ và nhãn trục/chú thích hình. Nếu câu chỉ có chữ thì không cần figureBox.`,
     `Công thức toán/lý/hóa viết bằng LaTeX trong $...$ (ví dụ $m^2/s^2$, $V_1$, $30^\\circ$). Đoạn code bọc trong \`\`\`c ... \`\`\`.`,
     autoSolve
       ? `Nếu file PDF đã có đánh dấu/bảng đáp án thì lấy đúng đáp án đó. Nếu file PDF CHƯA có đáp án, hãy tự giải chính xác từng câu và điền "correctIndices", đồng thời viết "explanation" ngắn gọn, đặt "hasMarkedAnswer": true.`
@@ -943,6 +944,17 @@ export async function extractMcqFromPdfWithGemini({
             hasMarkedAnswer: { type: 'boolean' },
             explanation: { type: 'string' },
             hasFigureRef: { type: 'boolean' },
+            figureBox: {
+              type: 'object',
+              properties: {
+                page: { type: 'integer' },
+                ymin: { type: 'integer' },
+                xmin: { type: 'integer' },
+                ymax: { type: 'integer' },
+                xmax: { type: 'integer' }
+              },
+              required: ['page', 'ymin', 'xmin', 'ymax', 'xmax']
+            },
             difficulty: { type: 'string', enum: ['easy', 'medium', 'hard'] }
           },
           required: ['prompt', 'options', 'correctIndices']
@@ -967,7 +979,7 @@ export async function extractMcqFromPdfWithGemini({
     throw new Error('Gemini không tìm thấy câu trắc nghiệm nào trong file PDF này.');
   }
 
-  const questions = list
+  let questions = list
     .filter(item => item && item.prompt && Array.isArray(item.options) && item.options.length >= 2)
     .map((item, idx) => {
       const opts = item.options.slice(0, 6).map(o => String(o).trim()).filter(Boolean);
@@ -977,6 +989,7 @@ export async function extractMcqFromPdfWithGemini({
       if (correct.length === 0) correct = [0];
       const prompt = String(item.prompt).trim();
       const needsAnswer = !autoSolve && item.hasMarkedAnswer === false;
+      const box = item.figureBox && typeof item.figureBox === 'object' ? item.figureBox : null;
       return {
         subjectId,
         chapterId: chapterId || 'general',
@@ -989,18 +1002,158 @@ export async function extractMcqFromPdfWithGemini({
         difficulty: ['easy', 'medium', 'hard'].includes(item.difficulty) ? item.difficulty : 'medium',
         needsAnswer,
         sourceNumber: Number(item.sourceNumber) || idx + 1,
-        hasFigureRef: Boolean(item.hasFigureRef) || /\b(?:Hình|Đồ thị|Sơ đồ|Bản vẽ|Figure|Fig\.)\s*\d*\b/i.test(prompt)
+        hasFigureRef: Boolean(item.hasFigureRef || box) || /\b(?:Hình|Đồ thị|Sơ đồ|Bản vẽ|Figure|Fig\.)\s*\d*\b/i.test(prompt),
+        figureBox: box
       };
     });
+
+  let croppedCount = 0;
+  try {
+    const cropRes = await cropFiguresFromPdf(file, questions);
+    questions = cropRes.questions;
+    croppedCount = cropRes.croppedCount;
+  } catch (err) {
+    console.warn('Auto figure crop skipped:', err);
+  }
 
   return {
     questions,
     warnings: [],
     skippedEssayCount: Number(parsed?.skippedEssayCount) || 0,
+    croppedCount,
     extractedText: '',
     sourceType: 'pdf-gemini',
     isScannedPdf: false
   };
+}
+
+export function compressCanvasToDataUrl(sourceCanvas, maxWidth = 760) {
+  let target = sourceCanvas;
+  if (sourceCanvas.width > maxWidth) {
+    const scale = maxWidth / sourceCanvas.width;
+    const resized = document.createElement('canvas');
+    resized.width = Math.round(sourceCanvas.width * scale);
+    resized.height = Math.round(sourceCanvas.height * scale);
+    const rCtx = resized.getContext('2d');
+    rCtx.fillStyle = '#ffffff';
+    rCtx.fillRect(0, 0, resized.width, resized.height);
+    rCtx.drawImage(sourceCanvas, 0, 0, resized.width, resized.height);
+    target = resized;
+  }
+  const webp = target.toDataURL('image/webp', 0.84);
+  if (webp.startsWith('data:image/webp')) return webp;
+  return target.toDataURL('image/jpeg', 0.84);
+}
+
+export async function compressImageFileToDataUrl(file, maxWidth = 760) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = () => reject(new Error('Không thể đọc file ảnh này.'));
+      image.src = url;
+    });
+    const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(img.width * scale));
+    canvas.height = Math.max(1, Math.round(img.height * scale));
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return compressCanvasToDataUrl(canvas, maxWidth);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function isValidFigureBox(box, numPages) {
+  if (!box) return false;
+  const page = Number(box.page);
+  const ymin = Number(box.ymin);
+  const xmin = Number(box.xmin);
+  const ymax = Number(box.ymax);
+  const xmax = Number(box.xmax);
+  return (
+    Number.isFinite(page) && page >= 1 && page <= numPages &&
+    Number.isFinite(xmin) && Number.isFinite(xmax) && xmax > xmin && xmin >= 0 && xmax <= 1000 &&
+    Number.isFinite(ymin) && Number.isFinite(ymax) && ymax > ymin && ymin >= 0 && ymax <= 1000
+  );
+}
+
+export async function cropFiguresFromPdf(file, questions) {
+  if (!window.pdfjsLib || typeof window.pdfjsLib.getDocument !== 'function') {
+    return { questions, croppedCount: 0 };
+  }
+  const hasAnyBox = questions.some(q => q.figureBox && Number(q.figureBox.page) >= 1);
+  if (!hasAnyBox) {
+    return { questions, croppedCount: 0 };
+  }
+
+  window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+    'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+
+  const buf = await file.arrayBuffer();
+  const pdf = await window.pdfjsLib.getDocument({ data: buf }).promise;
+  const pageCanvasCache = new Map();
+  let croppedCount = 0;
+
+  const updated = [];
+  for (const q of questions) {
+    const box = q.figureBox;
+    if (!isValidFigureBox(box, pdf.numPages)) {
+      updated.push(q);
+      continue;
+    }
+
+    const pageNum = Math.round(Number(box.page));
+    let pageCanvas = pageCanvasCache.get(pageNum);
+    if (!pageCanvas) {
+      const page = await pdf.getPage(pageNum);
+      const viewport = page.getViewport({ scale: 2.0 });
+      pageCanvas = document.createElement('canvas');
+      pageCanvas.width = Math.ceil(viewport.width);
+      pageCanvas.height = Math.ceil(viewport.height);
+      const ctx = pageCanvas.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, pageCanvas.width, pageCanvas.height);
+      await page.render({ canvasContext: ctx, viewport }).promise;
+      pageCanvasCache.set(pageNum, pageCanvas);
+    }
+
+    const pw = pageCanvas.width;
+    const ph = pageCanvas.height;
+    const rawX = (Number(box.xmin) / 1000) * pw;
+    const rawY = (Number(box.ymin) / 1000) * ph;
+    const rawW = ((Number(box.xmax) - Number(box.xmin)) / 1000) * pw;
+    const rawH = ((Number(box.ymax) - Number(box.ymin)) / 1000) * ph;
+
+    // Thêm viền đệm nhẹ 1.5% để không bị cắt sát nhãn trục tọa độ
+    const padX = Math.round(pw * 0.015);
+    const padY = Math.round(ph * 0.015);
+    const sx = Math.max(0, Math.floor(rawX - padX));
+    const sy = Math.max(0, Math.floor(rawY - padY));
+    const ex = Math.min(pw, Math.ceil(rawX + rawW + padX));
+    const ey = Math.min(ph, Math.ceil(rawY + rawH + padY));
+    const sw = ex - sx;
+    const sh = ey - sy;
+
+    if (sw >= 16 && sh >= 16) {
+      const cropCanvas = document.createElement('canvas');
+      cropCanvas.width = sw;
+      cropCanvas.height = sh;
+      const cCtx = cropCanvas.getContext('2d');
+      cCtx.drawImage(pageCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
+      const imageUrl = compressCanvasToDataUrl(cropCanvas, 760);
+      croppedCount++;
+      updated.push({ ...q, imageUrl });
+    } else {
+      updated.push(q);
+    }
+  }
+
+  return { questions: updated, croppedCount };
 }
 
 export async function importQuestionsFromFile(file, subjectId, chapterId, options = { mcqOnly: true }) {

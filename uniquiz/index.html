@@ -340,8 +340,17 @@
         </div>
 
         <div>
-          <label class="block text-xs font-bold mb-1">Link ảnh minh họa (tùy chọn)</label>
-          <input id="admin-q-image" type="url" placeholder="https://..." class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs" />
+          <label class="block text-xs font-bold mb-1">Ảnh minh họa (tùy chọn — dán link, chọn file hoặc nhấn Ctrl+V để dán ảnh chụp)</label>
+          <div class="flex flex-wrap gap-2">
+            <input id="admin-q-image" type="text" oninput="uqAdminUpdateQuestionImagePreview()" placeholder="https://... hoặc dán ảnh Ctrl+V" class="flex-1 min-w-[200px] px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs" />
+            <label class="cursor-pointer px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-bold flex items-center gap-1.5 shrink-0">
+              <i data-lucide="image-plus" class="w-3.5 h-3.5 text-indigo-500"></i>
+              <span>Chọn ảnh</span>
+              <input id="admin-q-image-file" type="file" accept="image/*" onchange="uqAdminQuestionImageFile(event)" class="hidden" />
+            </label>
+            <button type="button" onclick="uqAdminClearQuestionImage()" class="px-3 py-2 rounded-xl bg-rose-500/10 text-rose-500 text-xs font-bold shrink-0">Xóa ảnh</button>
+          </div>
+          <div id="admin-q-image-preview" class="hidden mt-2 p-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"></div>
         </div>
 
         <div class="space-y-2">
@@ -370,7 +379,7 @@
       <div class="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
         <div>
           <h3 class="font-extrabold text-base">Nhập đề nhanh từ File hoặc Văn bản</h3>
-          <p class="text-[11px] text-slate-400">Hỗ trợ .docx, .pdf (cả PDF ảnh qua Gemini AI / OCR), .xlsx, .csv, .txt · v2.3</p>
+          <p class="text-[11px] text-slate-400">Hỗ trợ .docx, .pdf (cả PDF ảnh &amp; tự cắt hình qua Gemini 4 / OCR), .xlsx, .csv, .txt · v2.4</p>
         </div>
         <button type="button" onclick="uqCloseModal('modal-admin-bulk')" class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
@@ -470,6 +479,7 @@ Ví dụ 2: Có bảng ĐÁP ÁN ở cuối file: 1A 2B 3C 4D" class="w-full px-
         </div>
 
         <div id="admin-bulk-preview" class="space-y-3"></div>
+        <input id="admin-bulk-item-image-input" type="file" accept="image/*" onchange="uqAdminBulkItemImageChange(event)" class="hidden" />
       </div>
       <div class="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex justify-end gap-2">
         <button type="button" onclick="uqCloseModal('modal-admin-bulk')" class="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold">Đóng</button>
@@ -571,6 +581,36 @@ Ví dụ 2: Có bảng ĐÁP ÁN ở cuối file: 1A 2B 3C 4D" class="w-full px-
     </form>
   </div>
 
+  <!-- Modal: Interactive PDF Figure Cropper -->
+  <div id="modal-admin-pdf-crop" class="modal fixed inset-0 z-[65] hidden items-center justify-center p-4 bg-slate-950/75 backdrop-blur-sm">
+    <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-4xl shadow-2xl overflow-hidden animate-fade-up max-h-[94vh] flex flex-col">
+      <div class="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 class="font-extrabold text-base">Cắt hình minh họa trực tiếp từ PDF</h3>
+          <p id="pdf-crop-question-label" class="text-[11px] text-slate-400 truncate max-w-md">Kéo chuột khoanh vùng hình vẽ / đồ thị cần gắn vào câu hỏi</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <button type="button" onclick="uqAdminPdfCropPage(-1)" class="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold">◀ Trang trước</button>
+          <span id="pdf-crop-page-label" class="text-xs font-extrabold min-w-[70px] text-center">Trang 1/1</span>
+          <button type="button" onclick="uqAdminPdfCropPage(1)" class="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold">Trang sau ▶</button>
+          <button type="button" onclick="uqCloseModal('modal-admin-pdf-crop')" class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"><i data-lucide="x" class="w-4 h-4"></i></button>
+        </div>
+      </div>
+      <div class="p-4 overflow-auto flex-1 bg-slate-100 dark:bg-slate-950 flex justify-center items-start">
+        <canvas id="pdf-crop-canvas" class="max-w-full h-auto rounded-lg shadow-lg border border-slate-300 dark:border-slate-700 cursor-crosshair touch-none"></canvas>
+      </div>
+      <div class="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+        <span class="text-[11px] text-slate-400">Mẹo: Kéo chuột (hoặc ngón tay) tạo khung chữ nhật quanh hình cần lấy rồi bấm "Gắn ảnh vào câu hỏi".</span>
+        <div class="flex items-center gap-2">
+          <button type="button" onclick="uqCloseModal('modal-admin-pdf-crop')" class="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold">Hủy</button>
+          <button id="pdf-crop-confirm-btn" type="button" onclick="uqAdminPdfCropConfirm()" disabled class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white text-xs font-bold">
+            Gắn ảnh vào câu hỏi
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Modal: Confirm Dialog -->
   <div id="modal-confirm" class="modal fixed inset-0 z-[70] hidden items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm">
     <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-sm shadow-2xl p-5 animate-fade-up space-y-4">
@@ -585,6 +625,6 @@ Ví dụ 2: Có bảng ĐÁP ÁN ở cuối file: 1A 2B 3C 4D" class="w-full px-
     </div>
   </div>
 
-  <script type="module" src="./js/app.js?v=2.3"></script>
+  <script type="module" src="./js/app.js?v=2.4"></script>
 </body>
 </html>

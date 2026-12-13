@@ -46,6 +46,10 @@ import {
   addAdminOptionRow,
   removeAdminOptionRow,
   updateQuestionLivePreview,
+  updateAdminQuestionImagePreview,
+  clearAdminQuestionImage,
+  handleAdminQuestionImageFile,
+  handleAdminModalImagePaste,
   saveAdminQuestionForm,
   deleteAdminQuestion,
   openAdminBulkModal,
@@ -63,6 +67,12 @@ import {
   applyQuickAnswerKey,
   runBulkPdfGemini,
   runBulkPdfOCR,
+  triggerBulkItemImageUpload,
+  handleBulkItemImageChange,
+  removeBulkItemImage,
+  openBulkPdfCropModal,
+  changePdfCropPage,
+  confirmPdfCropSelection,
   downloadBulkTemplate,
   openAdminAIModal,
   saveAdminGeminiKey,
@@ -591,6 +601,9 @@ Object.assign(window, {
   uqAdminAddOptionRow: addAdminOptionRow,
   uqAdminRemoveOptionRow: removeAdminOptionRow,
   uqAdminUpdateQuestionPreview: updateQuestionLivePreview,
+  uqAdminUpdateQuestionImagePreview: updateAdminQuestionImagePreview,
+  uqAdminClearQuestionImage: clearAdminQuestionImage,
+  uqAdminQuestionImageFile: handleAdminQuestionImageFile,
   uqAdminSaveQuestion: saveAdminQuestionForm,
   uqAdminDeleteQuestion: deleteAdminQuestion,
   uqAdminOpenBulkModal: openAdminBulkModal,
@@ -608,6 +621,12 @@ Object.assign(window, {
   uqAdminBulkApplyQuickKey: applyQuickAnswerKey,
   uqAdminBulkRunPdfGemini: runBulkPdfGemini,
   uqAdminBulkRunPdfOCR: runBulkPdfOCR,
+  uqAdminBulkUploadItemImage: triggerBulkItemImageUpload,
+  uqAdminBulkItemImageChange: handleBulkItemImageChange,
+  uqAdminBulkRemoveItemImage: removeBulkItemImage,
+  uqAdminBulkOpenCropModal: openBulkPdfCropModal,
+  uqAdminPdfCropPage: changePdfCropPage,
+  uqAdminPdfCropConfirm: confirmPdfCropSelection,
   uqAdminDownloadTemplate: downloadBulkTemplate,
   uqAdminOpenAIModal: openAdminAIModal,
   uqAdminSaveGeminiKey: saveAdminGeminiKey,
@@ -675,6 +694,8 @@ window.addEventListener('DOMContentLoaded', async () => {
       document.querySelectorAll('.modal:not(.hidden)').forEach(m => closeModal(m.id));
     }
   });
+
+  window.addEventListener('paste', handleAdminModalImagePaste);
 
   if (!isFirebaseConfigured()) {
     const warn = document.getElementById('auth-config-warning');

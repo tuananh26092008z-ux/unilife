@@ -26,6 +26,8 @@ import {
   parseAnswerKeyString,
   extractMcqFromPdfWithGemini,
   extractTextFromPdfWithOCR,
+  compressCanvasToDataUrl,
+  compressImageFileToDataUrl,
   generateQuestionsWithGemini
 } from './parser.js';
 
@@ -550,6 +552,11 @@ function renderAdminSubjectPanelHTML(sub) {
                   </div>
                 </div>
                 <div class="text-sm font-semibold">${renderRichText(q.prompt)}</div>
+                ${q.imageUrl ? `
+                  <div class="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2 inline-block">
+                    <img src="${escapeHTML(q.imageUrl)}" alt="Hình minh họa" class="max-h-40 rounded-lg object-contain" />
+                  </div>
+                ` : ''}
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs">
                   ${q.options.map((opt, oIdx) => {
                     const isCor = q.correctIndices.includes(oIdx);
@@ -884,7 +891,65 @@ export function openAdminQuestionModal(subjectId, questionId = null) {
     isMulti
   );
   updateQuestionLivePreview();
+  updateAdminQuestionImagePreview();
   adminHooks.onOpenModal('modal-admin-question');
+}
+
+export function updateAdminQuestionImagePreview() {
+  const input = document.getElementById('admin-q-image');
+  const box = document.getElementById('admin-q-image-preview');
+  if (!input || !box) return;
+  const val = input.value.trim();
+  if (!val) {
+    box.innerHTML = '';
+    box.classList.add('hidden');
+    return;
+  }
+  box.classList.remove('hidden');
+  box.innerHTML = `<img src="${escapeHTML(val)}" alt="Xem trước ảnh câu hỏi" class="max-h-44 mx-auto rounded-lg object-contain" />`;
+}
+
+export function clearAdminQuestionImage() {
+  const input = document.getElementById('admin-q-image');
+  const fileEl = document.getElementById('admin-q-image-file');
+  if (input) input.value = '';
+  if (fileEl) fileEl.value = '';
+  updateAdminQuestionImagePreview();
+}
+
+export async function handleAdminQuestionImageFile(e) {
+  const file = e.target?.files?.[0];
+  if (!file) return;
+  try {
+    const dataUrl = await compressImageFileToDataUrl(file, 760);
+    const input = document.getElementById('admin-q-image');
+    if (input) input.value = dataUrl;
+    updateAdminQuestionImagePreview();
+    adminHooks.onToast('Đã nén & gắn ảnh vào câu hỏi!');
+  } catch (err) {
+    adminHooks.onToast(err.message, 'error');
+  }
+  e.target.value = '';
+}
+
+export async function handleAdminModalImagePaste(e) {
+  const modal = document.getElementById('modal-admin-question');
+  if (!modal || modal.classList.contains('hidden')) return;
+  const items = [...(e.clipboardData?.items || [])];
+  const imgItem = items.find(it => it.type && it.type.startsWith('image/'));
+  if (!imgItem) return;
+  const file = imgItem.getAsFile();
+  if (!file) return;
+  e.preventDefault();
+  try {
+    const dataUrl = await compressImageFileToDataUrl(file, 760);
+    const input = document.getElementById('admin-q-image');
+    if (input) input.value = dataUrl;
+    updateAdminQuestionImagePreview();
+    adminHooks.onToast('Đã dán ảnh từ clipboard vào câu hỏi!');
+  } catch (err) {
+    adminHooks.onToast('Lỗi dán ảnh: ' + err.message, 'error');
+  }
 }
 
 export function onAdminQuestionTypeChange() {
@@ -1017,6 +1082,7 @@ function renderBulkPreviewUI() {
   const selectedCount = bulkPreviewItems.filter(q => q.includeInSave).length;
   const missingCount = bulkPreviewItems.filter(q => q.needsAnswer).length;
   const dupCount = bulkPreviewItems.filter(q => q.isDuplicate).length;
+  const imageCount = bulkPreviewItems.filter(q => Boolean(q.imageUrl)).length;
 
   saveBtn.disabled = selectedCount === 0;
   saveBtn.textContent = `Lưu ${selectedCount} câu lên Cloud`;
@@ -1041,6 +1107,7 @@ function renderBulkPreviewUI() {
       <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800/80 text-xs">
         <div class="flex flex-wrap items-center gap-3 font-bold">
           <span class="text-emerald-600 dark:text-emerald-400">Trắc nghiệm: ${bulkPreviewItems.length} câu</span>
+          ${imageCount > 0 ? `<span class="text-sky-600 dark:text-sky-400">Đã cắt ảnh: ${imageCount}</span>` : ''}
           ${bulkSkippedEssayCount > 0 ? `<span class="text-indigo-500">Đã bỏ Tự luận: ${bulkSkippedEssayCount}</span>` : ''}
           ${missingCount > 0 ? `<span class="text-amber-600 dark:text-amber-400">Cần chọn đáp án: ${missingCount}</span>` : ''}
           ${dupCount > 0 ? `<span class="text-slate-500">Trùng lặp: ${dupCount}</span>` : ''}
@@ -1061,14 +1128,36 @@ function renderBulkPreviewUI() {
           <div class="p-3 rounded-xl border ${q.needsAnswer ? 'border-amber-500/50 bg-amber-500/5' : q.isDuplicate ? 'border-slate-200 dark:border-slate-800 opacity-75 bg-slate-50 dark:bg-slate-900' : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60'} text-xs space-y-2">
             <div class="flex items-start gap-2.5">
               <input type="checkbox" ${q.includeInSave ? 'checked' : ''} onchange="uqAdminBulkToggleInclude(${qIdx})" class="mt-0.5 rounded text-indigo-600 shrink-0" title="Chọn lưu câu này" />
-              <div class="flex-1 min-w-0 space-y-1">
-                <div class="flex items-center gap-1.5 flex-wrap">
-                  <span class="font-extrabold text-indigo-500">${q.sourceNumber ? `Câu ${q.sourceNumber}` : `#${qIdx + 1}`}</span>
-                  ${q.needsAnswer ? `<span class="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-600 dark:text-amber-400 text-[10px] font-bold">Chưa rõ đáp án — bấm chọn bên dưới</span>` : ''}
-                  ${q.hasFigureRef ? `<span class="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-600 dark:text-sky-400 text-[10px] font-bold">Có nhắc tới Hình ảnh</span>` : ''}
-                  ${q.isDuplicate ? `<span class="px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-[10px] font-bold">Trùng lặp</span>` : ''}
+              <div class="flex-1 min-w-0 space-y-1.5">
+                <div class="flex items-center justify-between gap-2 flex-wrap">
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="font-extrabold text-indigo-500">${q.sourceNumber ? `Câu ${q.sourceNumber}` : `#${qIdx + 1}`}</span>
+                    ${q.needsAnswer ? `<span class="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-600 dark:text-amber-400 text-[10px] font-bold">Chưa rõ đáp án — bấm chọn bên dưới</span>` : ''}
+                    ${q.imageUrl ? `<span class="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 text-[10px] font-bold">Đã gắn hình ảnh</span>` : q.hasFigureRef ? `<span class="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-600 dark:text-sky-400 text-[10px] font-bold">Có nhắc tới Hình ảnh</span>` : ''}
+                    ${q.isDuplicate ? `<span class="px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-[10px] font-bold">Trùng lặp</span>` : ''}
+                  </div>
+                  <div class="flex items-center gap-1">
+                    ${lastUploadedPdfFile ? `
+                      <button type="button" onclick="uqAdminBulkOpenCropModal(${qIdx})" class="px-2 py-0.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-600 dark:text-sky-400 text-[10px] font-bold">
+                        ${q.imageUrl ? 'Cắt lại từ PDF' : '+ Cắt hình từ PDF'}
+                      </button>
+                    ` : ''}
+                    <button type="button" onclick="uqAdminBulkUploadItemImage(${qIdx})" class="px-2 py-0.5 rounded-lg bg-slate-200/80 dark:bg-slate-700 hover:bg-indigo-500/20 text-[10px] font-bold">
+                      ${q.imageUrl ? 'Đổi ảnh' : '+ Tải ảnh'}
+                    </button>
+                    ${q.imageUrl ? `
+                      <button type="button" onclick="uqAdminBulkRemoveItemImage(${qIdx})" class="px-2 py-0.5 rounded-lg bg-rose-500/10 text-rose-500 text-[10px] font-bold">
+                        Xóa ảnh
+                      </button>
+                    ` : ''}
+                  </div>
                 </div>
                 <p class="font-bold leading-snug">${escapeHTML(q.prompt.slice(0, 180))}${q.prompt.length > 180 ? '...' : ''}</p>
+                ${q.imageUrl ? `
+                  <div class="rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-1.5 inline-block">
+                    <img src="${escapeHTML(q.imageUrl)}" alt="Hình cắt từ PDF" class="max-h-36 rounded object-contain" />
+                  </div>
+                ` : ''}
                 <div class="flex flex-wrap gap-1.5 pt-1">
                   ${q.options.map((opt, oIdx) => {
                     const isCor = q.correctIndices.includes(oIdx);
@@ -1239,12 +1328,15 @@ export async function runBulkPdfGemini() {
       apiKey
     });
     const skipped = Number(res.skippedEssayCount) || 0;
+    const cropped = Number(res.croppedCount) || 0;
     const statusEl = document.getElementById('admin-bulk-file-status');
     if (statusEl) {
-      statusEl.textContent = `Gemini AI đã đọc "${lastUploadedPdfFile.name}" (${res.questions.length} câu trắc nghiệm${skipped > 0 ? `, bỏ ${skipped} tự luận` : ''})`;
+      statusEl.textContent = `Gemini AI đã đọc "${lastUploadedPdfFile.name}" (${res.questions.length} câu trắc nghiệm${cropped > 0 ? `, tự cắt ${cropped} hình` : ''}${skipped > 0 ? `, bỏ ${skipped} tự luận` : ''})`;
     }
     applyBulkParsedResult(res.questions, res.warnings, subjectId, skipped);
-    adminHooks.onToast(`Gemini AI đã tách xong ${res.questions.length} câu trắc nghiệm!`);
+    adminHooks.onToast(
+      `Gemini AI đã tách xong ${res.questions.length} câu trắc nghiệm${cropped > 0 ? ` và tự cắt ${cropped} hình ảnh` : ''}!`
+    );
   } catch (err) {
     adminHooks.onToast('Lỗi Gemini đọc PDF: ' + err.message, 'error');
   } finally {
@@ -1252,6 +1344,210 @@ export async function runBulkPdfGemini() {
     btn.innerHTML = prevHtml;
     if (window.lucide) window.lucide.createIcons();
   }
+}
+
+/* ----- Interactive PDF Figure Cropper & Per-Item Image Helpers ----- */
+let bulkItemImageTargetIdx = -1;
+const pdfCropState = {
+  targetQIdx: -1,
+  pdfDoc: null,
+  pageNum: 1,
+  numPages: 1,
+  baseCanvas: null,
+  dragging: false,
+  startX: 0,
+  startY: 0,
+  rect: null,
+  eventsBound: false
+};
+
+export function triggerBulkItemImageUpload(qIdx) {
+  bulkItemImageTargetIdx = qIdx;
+  document.getElementById('admin-bulk-item-image-input')?.click();
+}
+
+export async function handleBulkItemImageChange(e) {
+  const file = e.target?.files?.[0];
+  if (!file || bulkItemImageTargetIdx < 0) return;
+  const q = bulkPreviewItems[bulkItemImageTargetIdx];
+  if (!q) return;
+  try {
+    q.imageUrl = await compressImageFileToDataUrl(file, 760);
+    renderBulkPreviewUI();
+    adminHooks.onToast('Đã gắn ảnh vào câu hỏi!');
+  } catch (err) {
+    adminHooks.onToast(err.message, 'error');
+  }
+  e.target.value = '';
+}
+
+export function removeBulkItemImage(qIdx) {
+  const q = bulkPreviewItems[qIdx];
+  if (!q) return;
+  q.imageUrl = '';
+  renderBulkPreviewUI();
+}
+
+function redrawPdfCropCanvas() {
+  const canvas = document.getElementById('pdf-crop-canvas');
+  if (!canvas || !pdfCropState.baseCanvas) return;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(pdfCropState.baseCanvas, 0, 0);
+
+  const r = pdfCropState.rect;
+  const confirmBtn = document.getElementById('pdf-crop-confirm-btn');
+  if (r && r.w >= 12 && r.h >= 12) {
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.45)';
+    ctx.fillRect(0, 0, canvas.width, r.y);
+    ctx.fillRect(0, r.y + r.h, canvas.width, canvas.height - (r.y + r.h));
+    ctx.fillRect(0, r.y, r.x, r.h);
+    ctx.fillRect(r.x + r.w, r.y, canvas.width - (r.x + r.w), r.h);
+    ctx.strokeStyle = '#6366f1';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(r.x, r.y, r.w, r.h);
+    if (confirmBtn) confirmBtn.disabled = false;
+  } else {
+    if (confirmBtn) confirmBtn.disabled = true;
+  }
+}
+
+async function renderPdfCropPage(pageNum) {
+  if (!pdfCropState.pdfDoc) return;
+  pdfCropState.pageNum = Math.min(pdfCropState.numPages, Math.max(1, pageNum));
+  const label = document.getElementById('pdf-crop-page-label');
+  if (label) label.textContent = `Trang ${pdfCropState.pageNum}/${pdfCropState.numPages}`;
+
+  const page = await pdfCropState.pdfDoc.getPage(pdfCropState.pageNum);
+  const viewport = page.getViewport({ scale: 1.8 });
+  const base = document.createElement('canvas');
+  base.width = Math.ceil(viewport.width);
+  base.height = Math.ceil(viewport.height);
+  const bCtx = base.getContext('2d');
+  bCtx.fillStyle = '#ffffff';
+  bCtx.fillRect(0, 0, base.width, base.height);
+  await page.render({ canvasContext: bCtx, viewport }).promise;
+
+  pdfCropState.baseCanvas = base;
+  pdfCropState.rect = null;
+
+  const canvas = document.getElementById('pdf-crop-canvas');
+  if (canvas) {
+    canvas.width = base.width;
+    canvas.height = base.height;
+  }
+  redrawPdfCropCanvas();
+}
+
+function getCanvasPointerCoords(canvas, clientX, clientY) {
+  const rect = canvas.getBoundingClientRect();
+  const scaleX = canvas.width / Math.max(1, rect.width);
+  const scaleY = canvas.height / Math.max(1, rect.height);
+  return {
+    x: Math.min(canvas.width, Math.max(0, (clientX - rect.left) * scaleX)),
+    y: Math.min(canvas.height, Math.max(0, (clientY - rect.top) * scaleY))
+  };
+}
+
+function ensurePdfCropCanvasEvents() {
+  if (pdfCropState.eventsBound) return;
+  const canvas = document.getElementById('pdf-crop-canvas');
+  if (!canvas) return;
+  pdfCropState.eventsBound = true;
+
+  const startDrag = (clientX, clientY) => {
+    const pt = getCanvasPointerCoords(canvas, clientX, clientY);
+    pdfCropState.dragging = true;
+    pdfCropState.startX = pt.x;
+    pdfCropState.startY = pt.y;
+    pdfCropState.rect = { x: pt.x, y: pt.y, w: 0, h: 0 };
+    redrawPdfCropCanvas();
+  };
+
+  const moveDrag = (clientX, clientY) => {
+    if (!pdfCropState.dragging) return;
+    const pt = getCanvasPointerCoords(canvas, clientX, clientY);
+    const x = Math.min(pdfCropState.startX, pt.x);
+    const y = Math.min(pdfCropState.startY, pt.y);
+    const w = Math.abs(pt.x - pdfCropState.startX);
+    const h = Math.abs(pt.y - pdfCropState.startY);
+    pdfCropState.rect = { x, y, w, h };
+    redrawPdfCropCanvas();
+  };
+
+  const endDrag = () => {
+    if (!pdfCropState.dragging) return;
+    pdfCropState.dragging = false;
+    redrawPdfCropCanvas();
+  };
+
+  canvas.addEventListener('mousedown', e => startDrag(e.clientX, e.clientY));
+  window.addEventListener('mousemove', e => moveDrag(e.clientX, e.clientY));
+  window.addEventListener('mouseup', endDrag);
+
+  canvas.addEventListener('touchstart', e => {
+    const t = e.touches[0];
+    if (t) {
+      e.preventDefault();
+      startDrag(t.clientX, t.clientY);
+    }
+  }, { passive: false });
+  canvas.addEventListener('touchmove', e => {
+    const t = e.touches[0];
+    if (t && pdfCropState.dragging) {
+      e.preventDefault();
+      moveDrag(t.clientX, t.clientY);
+    }
+  }, { passive: false });
+  window.addEventListener('touchend', endDrag);
+}
+
+export async function openBulkPdfCropModal(qIdx) {
+  const q = bulkPreviewItems[qIdx];
+  if (!q || !lastUploadedPdfFile || !window.pdfjsLib) {
+    adminHooks.onToast('Chưa có file PDF để cắt hình.', 'warning');
+    return;
+  }
+
+  ensurePdfCropCanvasEvents();
+  pdfCropState.targetQIdx = qIdx;
+  const label = document.getElementById('pdf-crop-question-label');
+  if (label) {
+    label.textContent = `${q.sourceNumber ? `Câu ${q.sourceNumber}` : `#${qIdx + 1}`}: ${q.prompt.slice(0, 90)}...`;
+  }
+
+  window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+    'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+  const buf = await lastUploadedPdfFile.arrayBuffer();
+  pdfCropState.pdfDoc = await window.pdfjsLib.getDocument({ data: buf }).promise;
+  pdfCropState.numPages = pdfCropState.pdfDoc.numPages;
+
+  const initialPage = Number(q.figureBox?.page) || 1;
+  adminHooks.onOpenModal('modal-admin-pdf-crop');
+  await renderPdfCropPage(initialPage);
+}
+
+export async function changePdfCropPage(delta) {
+  if (!pdfCropState.pdfDoc) return;
+  await renderPdfCropPage(pdfCropState.pageNum + delta);
+}
+
+export function confirmPdfCropSelection() {
+  const q = bulkPreviewItems[pdfCropState.targetQIdx];
+  const r = pdfCropState.rect;
+  const base = pdfCropState.baseCanvas;
+  if (!q || !r || !base || r.w < 12 || r.h < 12) return;
+
+  const cropCanvas = document.createElement('canvas');
+  cropCanvas.width = Math.round(r.w);
+  cropCanvas.height = Math.round(r.h);
+  const ctx = cropCanvas.getContext('2d');
+  ctx.drawImage(base, Math.round(r.x), Math.round(r.y), Math.round(r.w), Math.round(r.h), 0, 0, cropCanvas.width, cropCanvas.height);
+  q.imageUrl = compressCanvasToDataUrl(cropCanvas, 760);
+
+  adminHooks.onCloseModal('modal-admin-pdf-crop');
+  renderBulkPreviewUI();
+  adminHooks.onToast('Đã cắt và gắn hình ảnh vào câu hỏi!');
 }
 
 export async function runBulkPdfOCR() {

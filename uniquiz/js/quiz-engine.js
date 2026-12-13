@@ -750,8 +750,13 @@ function renderFlashcardHTML(quiz, subject, modeMeta) {
               <span>CÂU HỎI</span>
               <span>Bấm vào thẻ hoặc Space để lật</span>
             </div>
-            <div class="my-auto py-4 text-base sm:text-lg font-semibold leading-relaxed">
+            <div class="my-auto py-4 text-base sm:text-lg font-semibold leading-relaxed space-y-3">
               ${renderRichText(q.prompt)}
+              ${q.imageUrl ? `
+                <div class="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-2">
+                  <img src="${escapeHTML(q.imageUrl)}" alt="Hình minh họa câu hỏi" class="max-h-48 mx-auto rounded-lg object-contain" />
+                </div>
+              ` : ''}
             </div>
             <div class="text-xs text-slate-400 flex flex-wrap gap-2">
               ${item.options.map((o, idx) => `<span class="px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800">${LETTERS[idx]}. ${escapeHTML(o.slice(0, 60))}${o.length > 60 ? '...' : ''}</span>`).join('')}
@@ -908,6 +913,11 @@ function renderQuizSummaryHTML(quiz, subject, modeMeta) {
                 </div>
               </div>
               <div class="text-sm font-semibold">${renderRichText(q.prompt)}</div>
+              ${q.imageUrl ? `
+                <div class="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-2">
+                  <img src="${escapeHTML(q.imageUrl)}" alt="Hình minh họa" class="max-h-56 mx-auto rounded-lg object-contain" />
+                </div>
+              ` : ''}
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                 ${item.options.map((opt, oIdx) => {
                   const isCor = item.correctPositions.includes(oIdx);
