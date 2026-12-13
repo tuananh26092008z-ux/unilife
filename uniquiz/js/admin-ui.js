@@ -25,11 +25,14 @@ import {
   markDuplicateQuestions,
   parseAnswerKeyString,
   extractMcqFromPdfWithGemini,
-  extractTextFromPdfWithOCR,
   compressCanvasToDataUrl,
   compressImageFileToDataUrl,
   generateQuestionsWithGemini
 } from './parser.js';
+import {
+  processPdfWithLocalEngine,
+  processImageFileWithLocalEngine
+} from './local-ocr-engine.js';
 
 const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
 
@@ -1059,6 +1062,7 @@ export function deleteAdminQuestion(questionId) {
 let bulkWarnings = [];
 let bulkSkippedEssayCount = 0;
 let lastUploadedPdfFile = null;
+let lastUploadedVisualFile = null;
 
 function applyBulkParsedResult(questions, warnings, subjectId, skippedEssayCount = 0) {
   const existingQs = getQuestionsBySubject(subjectId);
@@ -1191,7 +1195,7 @@ function setScannedBoxHighlight(highlighted, customTitle = null) {
     box.className = 'rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 p-4 space-y-3 transition-all';
     if (titleEl) {
       titleEl.className = 'text-xs font-extrabold text-slate-800 dark:text-slate-100';
-      titleEl.textContent = customTitle || 'Đọc PDF dạng ảnh / scan (Gemini AI hoặc OCR miễn phí)';
+      titleEl.textContent = customTitle || 'Đọc PDF ảnh / Ảnh chụp miễn phí (Không cần API Key · Không giới hạn)';
     }
   }
 }
@@ -1201,6 +1205,7 @@ export function openAdminBulkModal(subjectId) {
   bulkWarnings = [];
   bulkSkippedEssayCount = 0;
   lastUploadedPdfFile = null;
+  lastUploadedVisualFile = null;
   document.getElementById('admin-bulk-subject-id').value = subjectId;
   populateChapterSelect('admin-bulk-chapter-id', subjectId);
   document.getElementById('admin-bulk-text').value = '';
@@ -1247,6 +1252,13 @@ async function processUploadedQuizFile(file) {
   try {
     const result = await importQuestionsFromFile(file, subjectId, chapterId, { mcqOnly });
     lastUploadedPdfFile = result.sourceType === 'pdf' ? file : null;
+    lastUploadedVisualFile = result.sourceType === 'pdf' || result.isImageFile ? file : null;
+
+    if (result.isImageFile) {
+      setScannedBoxHighlight(true, `Đang quét ảnh "${file.name}" trực tiếp trên trình duyệt...`);
+      await runBulkPdfOCR();
+      return;
+    }
 
     if (result.extractedText) {
       document.getElementById('admin-bulk-text').value = result.extractedText;
@@ -1263,10 +1275,10 @@ async function processUploadedQuizFile(file) {
         }
       } catch (_) {}
       if (statusEl) {
-        statusEl.textContent = `"${file.name}" là PDF ảnh/scan (${result.pageCount || '?'} trang) — hãy bấm Gemini AI hoặc Quét OCR bên dưới`;
+        statusEl.textContent = `"${file.name}" là PDF ảnh/scan (${result.pageCount || '?'} trang) — hãy bấm "Quét đề & Tự cắt hình" bên dưới`;
       }
       applyBulkParsedResult([], [], subjectId, 0);
-      adminHooks.onToast('PDF dạng ảnh/scan: hãy bấm "Đọc PDF bằng Gemini AI" hoặc "Quét chữ OCR" bên dưới!', 'info');
+      adminHooks.onToast('PDF dạng ảnh/scan: hãy bấm "Quét đề & Tự cắt hình (Miễn phí · Không giới hạn)" bên dưới!', 'info');
       return;
     }
 
@@ -1325,7 +1337,10 @@ export async function runBulkPdfGemini() {
       chapterId,
       mcqOnly,
       autoSolve,
-      apiKey
+      apiKey,
+      onStatus: msg => {
+        btn.textContent = msg;
+      }
     });
     const skipped = Number(res.skippedEssayCount) || 0;
     const cropped = Number(res.croppedCount) || 0;
@@ -1551,8 +1566,9 @@ export function confirmPdfCropSelection() {
 }
 
 export async function runBulkPdfOCR() {
-  if (!lastUploadedPdfFile) {
-    adminHooks.onToast('Hãy tải lên file PDF trước.', 'warning');
+  const targetFile = lastUploadedVisualFile || lastUploadedPdfFile;
+  if (!targetFile) {
+    adminHooks.onToast('Hãy kéo thả file PDF hoặc ảnh chụp đề thi vào ô phía trên trước.', 'warning');
     return;
   }
   const subjectId = document.getElementById('admin-bulk-subject-id').value;
@@ -1562,27 +1578,44 @@ export async function runBulkPdfOCR() {
   const btn = document.getElementById('btn-bulk-pdf-ocr');
   const prevHtml = btn.innerHTML;
   btn.disabled = true;
-  btn.textContent = 'Đang tải bộ quét OCR tiếng Việt...';
+  btn.textContent = 'Đang khởi động bộ đọc cục bộ...';
 
   try {
-    const ocrText = await extractTextFromPdfWithOCR(lastUploadedPdfFile, (pageNum, totalPages) => {
-      btn.textContent = `Đang quét OCR trang ${pageNum}/${totalPages}...`;
-    });
-    document.getElementById('admin-bulk-text').value = ocrText;
-    const parsed = parseBulkQuestions(ocrText, subjectId, chapterId, { mcqOnly });
-    const skipped = Number(parsed.skippedEssayCount) || 0;
+    const isPdf = targetFile.name.toLowerCase().endsWith('.pdf');
+    const res = isPdf
+      ? await processPdfWithLocalEngine(targetFile, {
+          subjectId,
+          chapterId,
+          mcqOnly,
+          onProgress: msg => { btn.textContent = msg; }
+        })
+      : await processImageFileWithLocalEngine(targetFile, {
+          subjectId,
+          chapterId,
+          mcqOnly,
+          onProgress: msg => { btn.textContent = msg; }
+        });
+
+    if (res.extractedText) {
+      document.getElementById('admin-bulk-text').value = res.extractedText;
+    }
+    const skipped = Number(res.skippedEssayCount) || 0;
+    const cropped = Number(res.croppedCount) || 0;
     const statusEl = document.getElementById('admin-bulk-file-status');
     if (statusEl) {
-      statusEl.textContent = `OCR đã quét "${lastUploadedPdfFile.name}" (${parsed.questions.length} câu trắc nghiệm${skipped > 0 ? `, bỏ ${skipped} tự luận` : ''})`;
+      statusEl.textContent = `Đã quét "${targetFile.name}" (${res.questions.length} câu trắc nghiệm${cropped > 0 ? `, tự cắt ${cropped} hình` : ''}${skipped > 0 ? `, bỏ ${skipped} tự luận` : ''})`;
     }
-    applyBulkParsedResult(parsed.questions, parsed.warnings, subjectId, skipped);
-    if (parsed.questions.length > 0) {
-      adminHooks.onToast(`OCR đã nhận diện được ${parsed.questions.length} câu trắc nghiệm!`);
+    setScannedBoxHighlight(false);
+    applyBulkParsedResult(res.questions, res.warnings, subjectId, skipped);
+    if (res.questions.length > 0) {
+      adminHooks.onToast(
+        `Đã tách ${res.questions.length} câu trắc nghiệm${cropped > 0 ? ` và tự cắt ${cropped} hình ảnh` : ''} (miễn phí, không giới hạn)!`
+      );
     } else {
-      adminHooks.onToast('OCR đã quét xong chữ (xem ô văn bản bên dưới), hãy kiểm tra hoặc dùng Gemini AI.', 'warning');
+      adminHooks.onToast('Đã quét xong chữ (xem ô văn bản bên dưới), hãy kiểm tra lại định dạng câu hỏi.', 'warning');
     }
   } catch (err) {
-    adminHooks.onToast('Lỗi OCR: ' + err.message, 'error');
+    adminHooks.onToast('Lỗi đọc file cục bộ: ' + err.message, 'error');
   } finally {
     btn.disabled = false;
     btn.innerHTML = prevHtml;

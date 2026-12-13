@@ -379,7 +379,7 @@
       <div class="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
         <div>
           <h3 class="font-extrabold text-base">Nhập đề nhanh từ File hoặc Văn bản</h3>
-          <p class="text-[11px] text-slate-400">Hỗ trợ .docx, .pdf (cả PDF ảnh &amp; tự cắt hình qua Gemini 4 / OCR), .xlsx, .csv, .txt · v2.4</p>
+          <p class="text-[11px] text-slate-400">Hỗ trợ .docx, .pdf (cả PDF ảnh &amp; tự cắt hình miễn phí), ảnh chụp, .xlsx, .csv, .txt · v2.6</p>
         </div>
         <button type="button" onclick="uqCloseModal('modal-admin-bulk')" class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
@@ -414,44 +414,51 @@
           </div>
           <div>
             <p class="text-xs font-extrabold">Kéo thả file đề thi vào đây hoặc <span class="text-indigo-500 underline">chọn file từ máy</span></p>
-            <p class="text-[11px] text-slate-400 mt-0.5">Nhận trực tiếp Word (.docx), PDF (.pdf), Excel (.xlsx/.csv) hoặc Text (.txt)</p>
+            <p class="text-[11px] text-slate-400 mt-0.5">Nhận trực tiếp Word (.docx), PDF (.pdf), Ảnh chụp (.png/.jpg), Excel (.xlsx/.csv) hoặc Text (.txt)</p>
           </div>
           <span id="admin-bulk-file-status" class="hidden px-3 py-1 rounded-full text-[11px] font-bold bg-indigo-500/15 text-indigo-600 dark:text-indigo-400"></span>
-          <input id="admin-bulk-file-input" type="file" accept=".docx,.pdf,.xlsx,.xls,.csv,.txt,.md" onchange="uqAdminBulkFileChange(event)" class="hidden" />
+          <input id="admin-bulk-file-input" type="file" accept=".docx,.pdf,.xlsx,.xls,.csv,.txt,.md,.png,.jpg,.jpeg,.webp" onchange="uqAdminBulkFileChange(event)" class="hidden" />
         </label>
 
-        <!-- Scanned / Image-only PDF Box (always visible for PDF Vision AI / OCR) -->
+        <!-- Local Zero-Quota OCR & Auto Figure Cropper Box (No API Key Required) -->
         <div id="admin-bulk-scanned-box" class="rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 p-4 space-y-3 transition-all">
           <div class="flex items-start gap-2.5">
-            <div class="w-8 h-8 rounded-xl bg-amber-500/20 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
-              <i data-lucide="scan-text" class="w-4 h-4"></i>
+            <div class="w-8 h-8 rounded-xl bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+              <i data-lucide="scan-line" class="w-4 h-4"></i>
             </div>
             <div class="space-y-0.5">
-              <p id="admin-bulk-scanned-title" class="text-xs font-extrabold text-slate-800 dark:text-slate-100">Đọc PDF dạng ảnh / scan (Gemini AI hoặc OCR miễn phí)</p>
+              <p id="admin-bulk-scanned-title" class="text-xs font-extrabold text-slate-800 dark:text-slate-100">Đọc PDF ảnh / Ảnh chụp miễn phí (Không cần API Key · Không giới hạn)</p>
               <p class="text-[11px] text-slate-500 dark:text-slate-400">
-                Nếu kéo file PDF ảnh vào không thấy tách được câu, hãy chọn 1 trong 2 nút dưới đây để đọc ảnh &amp; tự bỏ qua phần Tự luận:
+                Chạy trực tiếp trên trình duyệt: tự quét chữ tiếng Việt, tự lọc bỏ phần Tự luận và tự cắt hình vẽ/đồ thị gắn vào từng câu.
               </p>
             </div>
           </div>
 
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center">
-            <input id="admin-bulk-gemini-key" type="password" placeholder="Gemini API Key (AIza...) — miễn phí..." class="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-mono" />
-            <label class="flex items-center gap-2 text-[11px] font-semibold cursor-pointer select-none">
-              <input id="admin-bulk-ai-solve" type="checkbox" checked class="rounded text-indigo-600" />
-              <span>AI tự giải đáp án &amp; viết giải thích nếu đề chưa có đáp án</span>
-            </label>
+          <div class="flex flex-wrap gap-2">
+            <button id="btn-bulk-pdf-ocr" type="button" onclick="uqAdminBulkRunPdfOCR()" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center gap-2 shadow-sm">
+              <i data-lucide="scan-line" class="w-4 h-4"></i>
+              <span>Quét đề &amp; Tự cắt hình (Miễn phí · Không giới hạn)</span>
+            </button>
           </div>
 
-          <div class="flex flex-wrap gap-2">
-            <button id="btn-bulk-pdf-gemini" type="button" onclick="uqAdminBulkRunPdfGemini()" class="px-3.5 py-2 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 hover:opacity-95 text-white text-xs font-bold flex items-center gap-1.5">
-              <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
-              <span>Đọc PDF bằng Gemini AI (Chuẩn Toán/Lý)</span>
-            </button>
-            <button id="btn-bulk-pdf-ocr" type="button" onclick="uqAdminBulkRunPdfOCR()" class="px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:border-indigo-500 text-xs font-bold flex items-center gap-1.5">
-              <i data-lucide="scan-line" class="w-3.5 h-3.5 text-emerald-500"></i>
-              <span>Quét chữ OCR miễn phí (Không cần Key)</span>
-            </button>
-          </div>
+          <details class="pt-1 border-t border-slate-200/70 dark:border-slate-700/70">
+            <summary class="cursor-pointer text-[11px] font-bold text-slate-500 dark:text-slate-400 hover:text-indigo-500 select-none">
+              Tùy chọn nâng cao: Dùng Gemini AI (nếu muốn AI tự giải sẵn đáp án &amp; viết công thức LaTeX)
+            </summary>
+            <div class="mt-2.5 space-y-2">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center">
+                <input id="admin-bulk-gemini-key" type="password" placeholder="Gemini API Key (AIza...) — tùy chọn..." class="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-mono" />
+                <label class="flex items-center gap-2 text-[11px] font-semibold cursor-pointer select-none">
+                  <input id="admin-bulk-ai-solve" type="checkbox" checked class="rounded text-indigo-600" />
+                  <span>AI tự giải đáp án &amp; viết giải thích</span>
+                </label>
+              </div>
+              <button id="btn-bulk-pdf-gemini" type="button" onclick="uqAdminBulkRunPdfGemini()" class="px-3.5 py-2 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 hover:opacity-95 text-white text-xs font-bold flex items-center gap-1.5">
+                <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+                <span>Đọc PDF bằng Gemini AI</span>
+              </button>
+            </div>
+          </details>
         </div>
 
         <!-- Direct Text Paste / Extracted Text -->
@@ -625,6 +632,6 @@ Ví dụ 2: Có bảng ĐÁP ÁN ở cuối file: 1A 2B 3C 4D" class="w-full px-
     </div>
   </div>
 
-  <script type="module" src="./js/app.js?v=2.4"></script>
+  <script type="module" src="./js/app.js?v=2.6"></script>
 </body>
 </html>

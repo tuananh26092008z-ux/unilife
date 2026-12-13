@@ -1,4 +1,4 @@
-const CACHE_NAME = 'uniquiz-shell-v4';
+const CACHE_NAME = 'uniquiz-shell-v6';
 const PRECACHE_URLS = [
   './',
   './index.html',
@@ -10,6 +10,7 @@ const PRECACHE_URLS = [
   './js/firebase.js',
   './js/state.js',
   './js/parser.js',
+  './js/local-ocr-engine.js',
   './js/quiz-engine.js',
   './js/learner-ui.js',
   './js/admin-ui.js'

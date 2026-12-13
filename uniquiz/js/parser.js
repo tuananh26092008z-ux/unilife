@@ -769,7 +769,7 @@ function arrayBufferToBase64(arrayBuffer) {
 }
 
 let tesseractLoadPromise = null;
-function loadTesseractScript() {
+export function loadTesseractScript() {
   if (window.Tesseract) return Promise.resolve(window.Tesseract);
   if (!tesseractLoadPromise) {
     tesseractLoadPromise = new Promise((resolve, reject) => {
@@ -821,7 +821,16 @@ export async function extractTextFromPdfWithOCR(file, onProgress = () => {}) {
   return pageTexts.join('\n\n');
 }
 
-const GEMINI_MODELS = ['gemini-4-hydrogen', 'gemini-4-neon', 'gemini-3.5-flash-lite'];
+const GEMINI_MODELS = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
+
+function sleepMs(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+function isTemporaryOverload(status, msg) {
+  const s = String(msg || '').toLowerCase();
+  return status === 503 || status === 429 || s.includes('high demand') || s.includes('overloaded') || s.includes('temporarily');
+}
 
 function extractTextFromInteractionResponse(json) {
   const steps = Array.isArray(json?.steps) ? json.steps : [];
@@ -843,8 +852,14 @@ function extractTextFromInteractionResponse(json) {
   return '';
 }
 
-async function callGeminiInteractionsJson({ input, systemInstruction = '', responseSchema, apiKey }) {
-  let lastError = null;
+async function callGeminiInteractionsJson({
+  input,
+  systemInstruction = '',
+  responseSchema,
+  apiKey,
+  onStatus = () => {}
+}) {
+  const errors = [];
 
   for (const model of GEMINI_MODELS) {
     const body = {
@@ -861,34 +876,48 @@ async function callGeminiInteractionsJson({ input, systemInstruction = '', respo
       body.system_instruction = systemInstruction;
     }
 
-    const resp = await fetch('https://generativelanguage.googleapis.com/v1/interactions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey
-      },
-      body: JSON.stringify(body)
-    });
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      onStatus(attempt === 1 ? `Đang gọi ${model}...` : `Máy chủ Google đang cao tải, tự thử lại ${model}...`);
+      const resp = await fetch('https://generativelanguage.googleapis.com/v1/interactions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey
+        },
+        body: JSON.stringify(body)
+      });
 
-    if (!resp.ok) {
-      const errJson = await resp.json().catch(() => ({}));
-      lastError = new Error(errJson?.error?.message || errJson?.message || `HTTP ${resp.status}`);
-      continue;
+      if (!resp.ok) {
+        const errJson = await resp.json().catch(() => ({}));
+        const msg = errJson?.error?.message || errJson?.message || `HTTP ${resp.status}`;
+        if (attempt === 1 && isTemporaryOverload(resp.status, msg)) {
+          onStatus(`Google đang quá tải (${model}), đợi 2.5s rồi thử lại...`);
+          await sleepMs(2500);
+          continue;
+        }
+        errors.push({ model, status: resp.status, msg });
+        break;
+      }
+
+      const json = await resp.json();
+      const rawText = extractTextFromInteractionResponse(json);
+      if (!rawText || !rawText.trim()) {
+        errors.push({ model, status: 200, msg: `Model ${model} không trả về nội dung.` });
+        break;
+      }
+
+      let cleaned = rawText.trim();
+      cleaned = cleaned.replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```$/i, '').trim();
+      return JSON.parse(cleaned);
     }
-
-    const json = await resp.json();
-    const rawText = extractTextFromInteractionResponse(json);
-    if (!rawText || !rawText.trim()) {
-      lastError = new Error(`Model ${model} không trả về nội dung.`);
-      continue;
-    }
-
-    let cleaned = rawText.trim();
-    cleaned = cleaned.replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```$/i, '').trim();
-    return JSON.parse(cleaned);
   }
 
-  throw lastError || new Error('Không thể kết nối Gemini Interactions API.');
+  const allTransient = errors.length > 0 && errors.every(e => isTemporaryOverload(e.status, e.msg));
+  if (allTransient) {
+    throw new Error('Máy chủ Gemini miễn phí của Google đang quá tải tạm thời (503). Key của bạn không bị lỗi — hãy đợi 10–15 giây bấm thử lại, hoặc bấm nút "Quét chữ OCR miễn phí" ngay bên cạnh.');
+  }
+  const last = errors[errors.length - 1];
+  throw new Error(last ? `${last.model}: ${last.msg}` : 'Không thể kết nối Gemini Interactions API.');
 }
 
 /**
@@ -903,7 +932,8 @@ export async function extractMcqFromPdfWithGemini({
   chapterId,
   mcqOnly = true,
   autoSolve = true,
-  apiKey
+  apiKey,
+  onStatus = () => {}
 }) {
   const key = String(apiKey || '').trim();
   if (!key) throw new Error('Vui lòng nhập Gemini API Key để đọc file PDF dạng ảnh.');
@@ -971,7 +1001,8 @@ export async function extractMcqFromPdfWithGemini({
       { type: 'document', data: base64Data, mime_type: 'application/pdf' },
       { type: 'text', text: instruction }
     ],
-    responseSchema
+    responseSchema,
+    onStatus
   });
 
   const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.questions) ? parsed.questions : [];
@@ -1009,6 +1040,7 @@ export async function extractMcqFromPdfWithGemini({
 
   let croppedCount = 0;
   try {
+    onStatus('Đang tự cắt hình ảnh từ PDF...');
     const cropRes = await cropFiguresFromPdf(file, questions);
     questions = cropRes.questions;
     croppedCount = cropRes.croppedCount;
@@ -1189,7 +1221,18 @@ export async function importQuestionsFromFile(file, subjectId, chapterId, option
     };
   }
 
-  throw new Error(`Chưa hỗ trợ định dạng ".${ext}". Hãy chọn file .docx, .pdf, .xlsx, .csv hoặc .txt.`);
+  if (['png', 'jpg', 'jpeg', 'webp'].includes(ext)) {
+    return {
+      questions: [],
+      warnings: [],
+      skippedEssayCount: 0,
+      extractedText: '',
+      sourceType: 'image',
+      isImageFile: true
+    };
+  }
+
+  throw new Error(`Chưa hỗ trợ định dạng ".${ext}". Hãy chọn file .docx, .pdf, .xlsx, .csv, .txt hoặc ảnh .png/.jpg.`);
 }
 
 /* ==================== GEMINI AI GENERATOR ==================== */
